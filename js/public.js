@@ -14,6 +14,7 @@ function pubShell(app, aktif, isi) {
     <nav class="nav">
       <a href="#/" class="${aktif === 'home' ? 'on' : ''}">Live Score</a>
       <a href="#/bagan" class="${aktif === 'bagan' ? 'on' : ''}">Bagan</a>
+      <a href="#/podium" class="${aktif === 'podium' ? 'on' : ''}">Juara</a>
       <a href="#/checkin" class="${aktif === 'checkin' ? 'on' : ''}">Check-in</a>
     </nav>
     <div class="sp"></div>
@@ -24,6 +25,7 @@ function pubShell(app, aktif, isi) {
   <nav class="bottomnav">
     <a href="#/" class="${aktif === 'home' ? 'on' : ''}">${ic('board')}Live</a>
     <a href="#/bagan" class="${aktif === 'bagan' ? 'on' : ''}">${ic('tree')}Bagan</a>
+    <a href="#/podium" class="${aktif === 'podium' ? 'on' : ''}">${ic('medal')}Juara</a>
     <a href="#/checkin" class="${aktif === 'checkin' ? 'on' : ''}">${ic('qr')}Check-in</a>
     <a href="${APP.user ? berandaPeran(APP.user.peran) : '#/login'}">${ic('users')}Petugas</a>
   </nav>`;
