@@ -10,7 +10,7 @@
 route('/scorer', async (p, app) => {
   const u = APP.user;
   const isPetugasPenuh = u.peran !== 'scorer';
-  const params = isPetugasPenuh ? { arena: qparam('arena') || LS.get('sc_arena', 'UTAMA'), stand_awal: qparam('dari') || LS.get('sc_dari', 1), stand_akhir: qparam('sampai') || LS.get('sc_sampai', 10) } : {};
+  const params = isPetugasPenuh ? { arena: qparam('arena') || arenaPilih('sc_arena'), stand_awal: qparam('dari') || LS.get('sc_dari', 1), stand_akhir: qparam('sampai') || LS.get('sc_sampai', 10) } : {};
   const S = {
     kartu: [], ki: LS.get('sc_ki', 0), seri: null, cur: { s: 0, a: 0 },
     draft: LS.get('sc_draft', {}), antre: [], timer: null, sisa: 0, editMode: false

@@ -7,7 +7,7 @@
 
 function pubShell(app, aktif, isi) {
   const ev = (APP.boot && APP.boot.pengaturan && APP.boot.pengaturan.NAMA_EVENT) || 'FORMASPROV';
-  const arena = LS.get('arena', 'UTAMA');
+  const arena = arenaPilih('arena');
   app.innerHTML = `
   <header class="topbar">
     <a class="brand" href="#/"><span class="logo">${ic('target')}</span><span class="t">FORMASPROV</span></a>
@@ -35,7 +35,7 @@ function pubShell(app, aktif, isi) {
 // ============================================================
 route('/', async (p, app) => {
   const b = APP.boot, ev = b.event || {}, peng = b.pengaturan || {};
-  let arena = LS.get('arena', 'UTAMA');
+  let arena = arenaPilih('arena');
   pubShell(app, 'home', `
     <section class="hero"><div style="max-width:1280px;margin:0 auto" class="row between wrap">
       <div><span class="live-dot" id="hlive">LIVE</span>

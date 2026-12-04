@@ -99,11 +99,11 @@ route('/admin/event', async (p, app) => {
       <div class="row"><div class="grow"><label class="f">Tanggal mulai</label><input type="date" class="in" id="evM" value="${esc(String(ev.tanggal_mulai || '').slice(0, 10))}"></div><div class="grow"><label class="f">Tanggal selesai</label><input type="date" class="in" id="evS" value="${esc(String(ev.tanggal_selesai || '').slice(0, 10))}"></div></div>
       <div><label class="f">Lokasi</label><input class="in" id="evL" value="${esc(ev.lokasi || '')}"></div>
       ${isAdmin() ? '<button class="btn" id="evSave">Simpan event</button>' : ''}</div></div>
-      <div class="card"><div class="card-h"><h3>Arena</h3></div>${b.arena.map((a) => `<div class="row between" style="padding:10px 0;border-top:1px solid var(--line)"><div><b>${esc(a.nama)}</b><div class="muted small">${esc(a.keterangan || '')}</div></div><span class="badge b-info">${esc(a.jumlah_stand)} stand</span></div>`).join('')}
+      <div class="card"><div class="card-h"><h3>Arena</h3>${isAdmin() ? `<a class="btn sm sec" href="#/admin/stand">${ic('grid')} Kelola arena & stand</a>` : ''}</div>${b.arena.length ? '' : '<p class="muted">Belum ada arena. Buat di menu <b>Stand & Petugas → + Arena</b>, lalu pilih arena untuk tiap nomor lomba.</p>'}${b.arena.map((a) => `<div class="row between" style="padding:10px 0;border-top:1px solid var(--line)"><div><b>${esc(a.nama)}</b><div class="muted small">${esc(a.keterangan || '')}</div></div><span class="badge b-info">${esc(a.jumlah_stand)} stand</span></div>`).join('')}
       <p class="muted small">Jumlah stand diatur di menu Stand & Petugas.</p></div></div>
       <div class="card pad0" style="margin-top:20px"><div class="card-h" style="padding:18px 20px 0"><div><h3>Nomor Lomba</h3><p>Target face, poin maksimal, dan arena dapat diubah Admin</p></div>${isAdmin() ? `<button class="btn sm" id="nAdd">${ic('plus')} Nomor lomba</button>` : ''}</div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Kode</th><th>Nama</th><th>Kategori</th><th>Cabang</th><th>Gender</th><th>Jarak</th><th>Target face</th><th>Poin maks</th><th>Arena</th><th>Aktif</th><th></th></tr></thead><tbody>
-      ${b.nomor.map((n) => `<tr><td><b class="num" style="font-size:18px">${esc(n.kode)}</b></td><td>${esc(n.nama)}</td><td>${esc(n.kategori)}</td><td>${esc(n.cabang)}</td><td>${esc(n.gender)}${String(n.gender_campur) === 'true' ? ' <span class="muted small">(boleh campur)</span>' : ''}</td><td>${esc(n.jarak)}</td><td>${esc(n.target_face)}</td><td class="num" style="font-size:18px">${esc(n.poin_maks)}</td><td>${esc(n.arena)}</td><td>${String(n.aktif) === 'false' ? '<span class="badge">Tidak</span>' : '<span class="badge b-ok">Ya</span>'}</td>
+      ${b.nomor.map((n) => `<tr><td><b class="num" style="font-size:18px">${esc(n.kode)}</b></td><td>${esc(n.nama)}</td><td>${esc(n.kategori)}</td><td>${esc(n.cabang)}</td><td>${esc(n.gender)}${String(n.gender_campur) === 'true' ? ' <span class="muted small">(boleh campur)</span>' : ''}</td><td>${esc(n.jarak)}</td><td>${esc(n.target_face)}</td><td class="num" style="font-size:18px">${esc(n.poin_maks)}</td><td>${n.arena ? esc(NAMA_ARENA(n.arena)) : '<span class="badge b-warn">Belum diatur</span>'}</td><td>${String(n.aktif) === 'false' ? '<span class="badge">Tidak</span>' : '<span class="badge b-ok">Ya</span>'}</td>
         <td><button class="btn sm ghost" data-fmt="${esc(n.kode)}">Format babak</button>${isAdmin() ? `<button class="btn sm ghost" data-ed="${esc(n.kode)}">${ic('edit')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
     const sv = $('#evSave');
     if (sv) sv.onclick = () => aksi(sv, async () => { await apiTulisBoot('master.event', { nama_event: $('#evN').value, tanggal_mulai: $('#evM').value, tanggal_selesai: $('#evS').value, lokasi: $('#evL').value }); }, 'Event disimpan');
@@ -117,7 +117,7 @@ route('/admin/event', async (p, app) => {
       <div><label class="f">Kategori</label><select class="in" id="nKt">${opt(['Utama', 'Eksibisi'], n.kategori)}</select></div><div><label class="f">Cabang</label><select class="in" id="nC">${opt(['Horsebow', 'Jemparingan', 'Zhamby'], n.cabang)}</select></div>
       <div><label class="f">Gender (L/P/C=campur)</label><select class="in" id="nG">${opt(['P', 'L', 'C'], n.gender)}</select></div><div><label class="f">Jarak</label><input class="in" id="nJ" value="${esc(n.jarak || '')}"></div>
       <div><label class="f">Target face</label><select class="in" id="nT">${opt(Object.keys(APP.boot.keypad), n.target_face)}</select></div><div><label class="f">Poin maksimal</label><input type="number" class="in" id="nP" value="${esc(n.poin_maks || 6)}"></div>
-      <div><label class="f">Arena</label><select class="in" id="nA">${APP.boot.arena.map((a) => `<option value="${a.id_arena}" ${a.id_arena === n.arena ? 'selected' : ''}>${esc(a.nama)}</option>`).join('')}</select></div>
+      <div><label class="f">Arena</label><select class="in" id="nA"><option value="">— pilih arena —</option>${APP.boot.arena.map((a) => `<option value="${esc(a.id_arena)}" ${a.id_arena === n.arena ? 'selected' : ''}>${esc(a.nama)}</option>`).join('')}</select></div>
       <div><label class="f">Urutan tampil</label><input type="number" class="in" id="nU" value="${esc(n.urutan || 99)}"></div>
       ${baru ? `<div><label class="f">Salin format babak dari</label>${pilihNomor('nSalin', 'U12 PA')}</div>` : ''}
       <div class="stack" style="padding-top:22px"><label class="chk"><input type="checkbox" id="nAk" ${String(n.aktif) === 'false' ? '' : 'checked'}> Aktif</label><label class="chk"><input type="checkbox" id="nGc" ${String(n.gender_campur) === 'true' ? 'checked' : ''}> Gender boleh campur dalam 1 stand</label></div></div>`,
@@ -372,12 +372,20 @@ async function pemindaiQR(onScan) {
 // ============================================================
 route('/admin/stand', async (p, app) => {
   const mb = adminShell(app, 'stand', 'Stand & Petugas');
-  let arena = LS.get('st_arena', 'UTAMA'), stands = [], petugas = [];
+  let arena = arenaPilih('st_arena'), stands = [], petugas = [];
   const render = () => {
+    if (!APP.boot.arena.some((a) => a.id_arena === arena)) arena = arenaPilih('st_arena');
     const ar = APP.boot.arena.find((a) => a.id_arena === arena) || {};
     const sa = stands.filter((s) => s.arena === arena);
-    mb.innerHTML = `<div class="row between wrap" style="margin-bottom:16px"><div class="seg" id="seg">${APP.boot.arena.map((a) => `<button data-a="${a.id_arena}" class="${a.id_arena === arena ? 'on' : ''}">Arena ${esc(a.nama)}</button>`).join('')}</div>
-      ${isAdmin() ? `<div class="row"><label class="f" style="margin:0">Jumlah stand</label><input class="in" type="number" id="jml" value="${sa.filter((s) => s.status !== 'cadangan').length || ar.jumlah_stand || 0}" style="width:90px"><button class="btn sm" id="jmlB">Terapkan</button></div>` : ''}</div>
+    const pakai = APP.boot.nomor.filter((n) => n.arena === arena).map((n) => n.kode);
+    if (!APP.boot.arena.length) {
+      mb.innerHTML = `<div class="card empty">${ic('grid')}<h3>Belum ada arena</h3><p>Buat arena sesuai lapangan, misalnya <b>Utama Horsebow</b>, <b>Utama Jemparingan</b>, <b>Eksibisi U9</b>, <b>Eksibisi Zhamby</b>. Tiap arena punya penomoran & jumlah stand sendiri (tanpa batas 40).</p>${isAdmin() ? `<button class="btn" id="arAdd">${ic('plus')} Arena</button>` : ''}</div>`;
+      return;
+    }
+    mb.innerHTML = `<div class="row between wrap" style="margin-bottom:16px;gap:10px"><div class="row wrap" style="gap:8px"><div class="seg" id="seg">${APP.boot.arena.map((a) => `<button data-a="${esc(a.id_arena)}" class="${a.id_arena === arena ? 'on' : ''}">${esc(a.nama)}</button>`).join('')}</div>
+        ${isAdmin() ? `<button class="btn sm sec" id="arAdd">${ic('plus')} Arena</button><button class="btn sm ghost" id="arEd" title="Ubah arena">${ic('edit')}</button><button class="btn sm ghost" id="arDel" title="Hapus arena" style="color:var(--danger)">Hapus</button>` : ''}</div>
+      ${isAdmin() ? `<div class="row"><label class="f" style="margin:0">Jumlah stand</label><input class="in" type="number" min="0" max="999" id="jml" value="${sa.filter((s) => s.status !== 'cadangan').length || ar.jumlah_stand || 0}" style="width:90px"><button class="btn sm" id="jmlB">Terapkan</button><button class="btn sm sec" id="rgB">Atur rentang</button></div>` : ''}</div>
+    <p class="muted small" style="margin:-6px 0 14px">${esc(ar.keterangan || '')}${pakai.length ? ` · Nomor lomba di arena ini: <b>${pakai.map(esc).join(', ')}</b>` : ' · <span style="color:var(--warn)">Belum ada nomor lomba yang memakai arena ini</span> (atur di Event & Nomor Lomba).'}</p>
     <div class="grid g2"><div class="card"><div class="card-h"><div><h3>Stand Bantalan</h3><p>Tandai rusak/cadangan & peruntukan nomor lomba (kosong = semua)</p></div>${isAdmin() ? `<button class="btn sm sec" id="pindahB">${ic('swap')} Pindah stand rusak</button>` : ''}</div>
       <div class="tbl-wrap" style="max-height:60vh"><table class="tbl"><thead><tr><th>No</th><th>Status</th><th>Peruntukan (kode, pisah koma)</th></tr></thead><tbody>
       ${sa.map((s) => `<tr><td class="num" style="font-size:18px">${s.no_stand}</td><td><select class="in" data-st="${esc(s.id_stand)}" ${isAdmin() ? '' : 'disabled'} style="width:130px">${['aktif', 'rusak', 'cadangan'].map((x) => `<option ${x === s.status ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
@@ -396,6 +404,29 @@ route('/admin/stand', async (p, app) => {
     ]);
     render();
   };
+  const formArena = (a) => modal(a ? 'Ubah arena' : 'Tambah arena', `<div class="stack">
+      <div><label class="f">Nama arena</label><input class="in" id="aN" value="${esc(a ? a.nama : '')}" placeholder="mis. Utama Jemparingan"></div>
+      <div><label class="f">Keterangan (opsional)</label><input class="in" id="aK" value="${esc(a ? a.keterangan || '' : '')}" placeholder="mis. Bantalan jerami bundar, lapangan barat"></div>
+      ${a ? '' : '<div><label class="f">Jumlah stand</label><input class="in" type="number" id="aJ" min="0" max="999" value="20"><p class="muted small">Bisa diubah kapan saja, tanpa batas 40.</p></div>'}</div>`,
+  [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan', onClick: async (el) => {
+    const r = await apiTulisBoot('master.arena', { id_arena: a ? a.id_arena : '', nama: $('#aN', el).value.trim(), keterangan: $('#aK', el).value.trim(), jumlah_stand: a ? undefined : Number($('#aJ', el).value) });
+    arena = r.id_arena; LS.set('st_arena', arena); swrDrop('stand'); await load(true); toast(a ? 'Arena diperbarui' : 'Arena ditambahkan', 'ok');
+  } }]);
+  const formRentang = () => {
+    const nomor = APP.boot.nomor;
+    modal('Atur rentang stand', `<div class="stack">
+      <div class="row"><div class="grow"><label class="f">Dari stand</label><input class="in" type="number" id="rA" value="1" min="1"></div><div class="grow"><label class="f">Sampai stand</label><input class="in" type="number" id="rB" value="${stands.filter((s) => s.arena === arena).length || 1}" min="1"></div></div>
+      <div><label class="f">Peruntukan nomor lomba</label><div class="stack" style="max-height:200px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px">
+        ${nomor.map((n) => `<label class="chk"><input type="checkbox" data-rk="${esc(n.kode)}"> <b>${esc(n.kode)}</b> <span class="muted small">${esc(n.nama)} · ${esc(n.target_face || '')}</span></label>`).join('')}</div>
+        <label class="chk" style="margin-top:6px"><input type="checkbox" id="rP" checked> Terapkan peruntukan (tanpa centang nomor = boleh semua nomor)</label></div>
+      <div><label class="f">Status</label><select class="in" id="rS"><option value="">Tidak diubah</option><option>aktif</option><option>rusak</option><option>cadangan</option></select></div></div>`,
+    [{ label: 'Batal', cls: 'sec' }, { label: 'Terapkan', onClick: async (el) => {
+      const d = { arena, dari: Number($('#rA', el).value), sampai: Number($('#rB', el).value) };
+      if ($('#rP', el).checked) d.peruntukan = $$('[data-rk]', el).filter((x) => x.checked).map((x) => x.dataset.rk).join(',');
+      if ($('#rS', el).value) d.status = $('#rS', el).value;
+      const r = await api('stand.rentang', d); swrDrop('stand'); await load(true); toast(r.diubah + ' stand diperbarui', 'ok');
+    } }], { wide: true });
+  };
   const tampilPin = (r) => modal('PIN petugas', `<p>Bagikan PIN ini kepada <b>${esc(r.id_petugas)}</b>. PIN hanya tampil sekali.</p><div class="num" style="font-size:56px;text-align:center;letter-spacing:.2em">${esc(r.pin)}</div>`, [{ label: 'Sudah dicatat', cls: 'ok' }], { sticky: true });
   const formPetugas = (x) => modal(x ? 'Ubah petugas' : 'Tambah petugas', `<div class="stack"><div><label class="f">ID Petugas (untuk login)</label><input class="in" id="fI" value="${esc(x ? x.id_petugas : '')}" ${x ? 'disabled' : ''} placeholder="mis. scorer12"></div>
     <div><label class="f">Nama</label><input class="in" id="fN" value="${esc(x ? x.nama : '')}"></div>
@@ -408,6 +439,14 @@ route('/admin/stand', async (p, app) => {
   mb.addEventListener('click', async (e) => {
     const t = e.target.closest('[data-a]'); if (t && t.closest('#seg')) { arena = t.dataset.a; LS.set('st_arena', arena); return render(); }
     const b = e.target.closest('button,a'); if (!b) return;
+    if (b.id === 'arAdd' || b.id === 'arEd') return formArena(b.id === 'arEd' ? APP.boot.arena.find((a) => a.id_arena === arena) : null);
+    if (b.id === 'arDel') {
+      const ar = APP.boot.arena.find((a) => a.id_arena === arena); if (!ar) return;
+      if (!(await konfirmasi('Hapus arena', `Hapus arena <b>${esc(ar.nama)}</b> beserta seluruh standnya? Hanya bisa bila tidak ada nomor lomba yang memakainya.`, 'Hapus', 'danger'))) return;
+      try { await aksi(b, () => apiTulisBoot('master.arenaHapus', { id_arena: arena }), 'Arena dihapus'); } catch (er) { return; }
+      swrDrop('stand'); swrDrop('petugas'); arena = arenaPilih('st_arena'); return load(true);
+    }
+    if (b.id === 'rgB') return formRentang();
     if (b.id === 'jmlB') { stands = await aksi(b, () => apiTulisBoot('stand.buat', { arena, jumlah: Number($('#jml').value) }), 'Jumlah stand diperbarui'); swrDrop('stand'); return load(true); }
     if (b.id === 'pAdd') return formPetugas(null);
     if (b.id === 'autoLJ') {
@@ -596,7 +635,7 @@ route('/admin/skor', async (p, app) => {
 // PANEL DOS (F-76, F-83)
 // ============================================================
 route('/admin/dos', async (p, app) => {
-  let arena = LS.get('dos_arena', 'UTAMA'), kode = qparam('kode') || LS.get('dos_kode', ''), ring = null, rk = null;
+  let arena = arenaPilih('dos_arena'), kode = qparam('kode') || LS.get('dos_kode', ''), ring = null, rk = null;
   const mb = adminShell(app, 'dos', 'Panel DOS');
   const bolehKunci = ['admin', 'dos'].includes(APP.user.peran);
   const render = () => {

@@ -442,6 +442,13 @@ function berandaPeran(p) {
 async function muatBoot(force) {
   return swr('boot', () => api('boot'), (d) => { APP.boot = d; }, { ttl: force ? 0 : 60000, force });
 }
+/** Arena terpilih: nilai tersimpan bila masih ada, selain itu arena pertama (tanpa nama arena tertanam) */
+function arenaPilih(lsKey) {
+  const ids = ((APP.boot && APP.boot.arena) || []).map((a) => a.id_arena);
+  const v = LS.get(lsKey, '');
+  return ids.indexOf(v) > -1 ? v : (ids[0] || '');
+}
+const NAMA_ARENA = (id) => (((APP.boot && APP.boot.arena) || []).find((a) => a.id_arena === id) || {}).nama || id || '—';
 const NOMOR = (kode) => ((APP.boot && APP.boot.nomor) || []).find((n) => n.kode === kode) || { kode, nama: kode };
 const FORMATS = (kode) => ((APP.boot && APP.boot.format) || []).filter((f) => f.kode_nomor === kode).sort((a, b) => a.urutan - b.urutan);
 const STATUS = (kode, babak) => (((APP.boot && APP.boot.status) || []).find((s) => s.kode_nomor === kode && s.babak === babak) || {}).status || 'belum';
