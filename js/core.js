@@ -70,6 +70,23 @@ const LS = {
   set(k, v) { try { localStorage.setItem('fp_' + k, JSON.stringify(v)); } catch (e) { /* kuota penuh: abaikan */ } },
   del(k) { try { localStorage.removeItem('fp_' + k); } catch (e) { } }
 };
+/**
+ * Cache data (SWR). Data publik & tugas scorer (perlu bertahan offline) di localStorage;
+ * data petugas lain (peserta ber-no HP, petugas, audit, dll.) hanya di sessionStorage
+ * (per tab, hilang saat tab ditutup / logout).
+ */
+const CS = {
+  publik: (k) => /^(boot|arena_all|live_|bagan_|tugas_)/.test(k),
+  st: (k) => (CS.publik(k) ? localStorage : sessionStorage),
+  get(k) { try { const v = CS.st(k).getItem('fp_c_' + k); return v == null ? null : JSON.parse(v); } catch (e) { return null; } },
+  set(k, v) { try { CS.st(k).setItem('fp_c_' + k, JSON.stringify(v)); } catch (e) { } },
+  hapusPetugas() {
+    try { Object.keys(sessionStorage).filter((k) => k.indexOf('fp_c_') === 0).forEach((k) => sessionStorage.removeItem(k)); } catch (e) { }
+    Object.keys(MEM).forEach((k) => { if (!CS.publik(k)) delete MEM[k]; });
+  }
+};
+// Migrasi: data sensitif versi lama yang terlanjur di localStorage dibuang
+try { Object.keys(localStorage).forEach((k) => { if (k.indexOf('fp_c_') === 0 && !CS.publik(k.slice(5))) localStorage.removeItem(k); }); } catch (e) { }
 
 // ============================================================
 // API — POST text/plain (bebas preflight CORS), dedup baca, timeout
@@ -81,7 +98,8 @@ const RE_BACA = /^(boot|live|bagan|penempatan|hadir\.cari|hadir\.daftar|.*\.daft
 async function api(action, data, opts) {
   opts = opts || {};
   const baca = RE_BACA.test(action) && !opts.tulis;
-  if (!baca) _writeEpoch++;
+  opts._baca = baca;
+  if (!baca) { _writeEpoch++; if (!opts.tanpaBasi && action !== 'batch') _tulisTs = Date.now(); }
   const key = _writeEpoch + '|' + action + '|' + JSON.stringify(data || {});
   if (baca && _inflight[key]) return _inflight[key];
   const p = apiRun(action, data, opts);
@@ -89,30 +107,64 @@ async function api(action, data, opts) {
   return p;
 }
 
+const jeda = (ms) => new Promise((r) => setTimeout(r, ms));
+let _tulisTs = 0;          // waktu tulis terakhir: cache yang lebih tua wajib diambil ulang
+/**
+ * opts.sesudah = [{ key, action, data }] → aksi BACA yang dijalankan server di eksekusi yang
+ * sama setelah aksi utama berhasil; hasilnya langsung mengisi cache SWR (0 panggilan tambahan).
+ */
 async function apiRun(action, data, opts) {
   if (!window.FP_CONFIG || !FP_CONFIG.GAS_URL || FP_CONFIG.GAS_URL.indexOf('XXXX') > -1) throw new Error('GAS_URL belum diisi di js/config.js');
-  const ctrl = new AbortController();
-  const to = setTimeout(() => ctrl.abort(), opts.timeout || 25000);
-  let res;
-  try {
-    res = await fetch(FP_CONFIG.GAS_URL, {
-      method: 'POST', redirect: 'follow', signal: ctrl.signal,
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action, data: data || {}, token: APP.token || undefined })
-    });
-  } catch (e) {
-    clearTimeout(to);
-    const err = new Error(e.name === 'AbortError' ? 'Waktu habis, sinyal lemah.' : 'Tidak ada koneksi ke server.');
-    err.offline = true; throw err;
-  }
-  clearTimeout(to);
+  const kirimData = Object.assign({}, data || {});
+  if (opts.sesudah) kirimData._sesudah = opts.sesudah.map((s) => [s.action, s.data || {}]);
+  const body = JSON.stringify({ action, data: kirimData, token: APP.token || undefined });
   let j;
-  try { j = await res.json(); } catch (e) { const err = new Error('Respons server tidak valid.'); err.offline = true; throw err; }
+  for (let coba = 0; ; coba++) {
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), opts.timeout || 45000);
+    try {
+      const res = await fetch(FP_CONFIG.GAS_URL, {
+        method: 'POST', redirect: 'follow', signal: ctrl.signal,
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body
+      });
+      clearTimeout(to);
+      try { j = await res.json(); } catch (e) { throw Object.assign(new Error('Respons server tidak valid.'), { jaringan: true }); }
+    } catch (e) {
+      clearTimeout(to);
+      // Hanya BACA yang diulang saat jaringan bermasalah; TULIS tidak pernah diulang diam-diam
+      if (opts._baca && coba < 2) { await jeda(600 * (coba + 1)); continue; }
+      const err = new Error(e.name === 'AbortError' ? 'Server tidak merespons (batas waktu). Coba lagi.' : e.jaringan ? e.message : 'Tidak ada koneksi ke server.');
+      err.offline = true; throw err;
+    }
+    // Server sibuk (kunci tulis penuh): aman diulang karena belum ada yang tertulis
+    if (!j.ok && j.kode === 'SERVER_BUSY' && coba < 2) { await jeda(700 * (coba + 1)); continue; }
+    break;
+  }
   if (!j.ok) {
     if (j.kode === 401 && APP.token) { logout(true); }
     const err = new Error(j.pesan || 'Gagal.'); err.kode = j.kode; throw err;
   }
+  if (opts.sesudah) {
+    (j.sesudah || []).forEach((r, i) => {
+      const s = opts.sesudah[i];
+      if (r && r.ok && s && s.key) isiCache(s.key, r.data);
+    });
+    opts.sesudahOk = !!j.sesudah;
+  }
   return j.data;
+}
+/** Isi cache SWR dari hasil server (mis. _sesudah) */
+function isiCache(key, d) {
+  const e = { t: Date.now(), d };
+  MEM[key] = e; CS.set(key, e);
+  if (key === 'boot') APP.boot = d;
+}
+/** Tulis lalu muat boot terbaru dalam 1 panggilan (cadangan: server lama tanpa _sesudah) */
+async function apiTulisBoot(action, data, opts) {
+  opts = Object.assign({}, opts || {}, { sesudah: [{ key: 'boot', action: 'boot' }].concat((opts && opts.sesudah) || []) });
+  const r = await api(action, data, opts);
+  if (!opts.sesudahOk) await muatBoot(true);
+  return r;
 }
 
 /** GET untuk data publik (lebih ringan, bisa dibaca banyak penonton) */
@@ -121,10 +173,19 @@ async function apiGet(action, params) {
   const key = 'GET|' + q;
   if (_inflight[key]) return _inflight[key];
   const p = (async () => {
-    let res;
-    try { res = await fetch(FP_CONFIG.GAS_URL + '?' + q, { redirect: 'follow' }); }
-    catch (e) { const err = new Error('Tidak ada koneksi.'); err.offline = true; throw err; }
-    const j = await res.json();
+    let j;
+    for (let coba = 0; ; coba++) {
+      const ctrl = new AbortController();
+      const to = setTimeout(() => ctrl.abort(), 45000);
+      try {
+        const res = await fetch(FP_CONFIG.GAS_URL + '?' + q, { redirect: 'follow', signal: ctrl.signal });
+        j = await res.json(); clearTimeout(to); break;
+      } catch (e) {
+        clearTimeout(to);
+        if (coba < 2) { await jeda(600 * (coba + 1)); continue; }
+        const err = new Error(e.name === 'AbortError' ? 'Server tidak merespons (batas waktu).' : 'Tidak ada koneksi.'); err.offline = true; throw err;
+      }
+    }
     if (!j.ok) throw new Error(j.pesan || 'Gagal');
     return j.data;
   })();
@@ -153,6 +214,7 @@ async function flushBatch() {
 // CACHE INSTAN (stale-while-revalidate) — data tampil seketika
 // ============================================================
 const MEM = {};
+const _pf = {};   // prefetch yang sedang berjalan (swr menumpang, tidak memanggil ulang)
 /**
  * swr(key, loader, onData, {ttl}) — panggil onData dengan cache (jika ada) lalu
  * dengan data segar. Mengembalikan promise data segar.
@@ -160,25 +222,29 @@ const MEM = {};
 async function swr(key, loader, onData, opt) {
   opt = opt || {};
   const ttl = opt.ttl == null ? 15000 : opt.ttl;
-  const c = MEM[key] || LS.get('c_' + key);
-  if (c) { MEM[key] = c; onData && onData(c.d, true); }
-  if (c && Date.now() - c.t < ttl && !opt.force) return c.d;
+  const c = MEM[key] || CS.get(key);
+  // Setelah user MENULIS, cache yang lebih tua tidak ditampilkan (wajib data baru),
+  // kecuali jaringan gagal — barulah cache lama dipakai sebagai cadangan.
+  const basiTulis = c && c.t < _tulisTs;
+  if (c) { MEM[key] = c; if (!basiTulis) onData && onData(c.d, true); }
+  if (c && !basiTulis && Date.now() - c.t < ttl && !opt.force) return c.d;
   try {
-    const d = await loader();
+    const d = await (_pf[key] && !opt.force ? _pf[key] : loader());
     const e = { t: Date.now(), d };
     MEM[key] = e;
-    if (opt.persist !== false) LS.set('c_' + key, e);
-    if (!c || JSON.stringify(c.d) !== JSON.stringify(d)) onData && onData(d, false);
+    if (opt.persist !== false) CS.set(key, e);
+    if (!c || basiTulis || JSON.stringify(c.d) !== JSON.stringify(d)) onData && onData(d, false);
     return d;
   } catch (err) {
     if (!c) throw err;
+    if (basiTulis) onData && onData(c.d, true);
     if (!err.offline) toast(err.message, 'err');
     return c.d;
   }
 }
 function swrDrop(prefix) {
   Object.keys(MEM).forEach((k) => { if (k.indexOf(prefix) === 0) delete MEM[k]; });
-  Object.keys(localStorage).forEach((k) => { if (k.indexOf('fp_c_' + prefix) === 0) localStorage.removeItem(k); });
+  [localStorage, sessionStorage].forEach((st) => { try { Object.keys(st).forEach((k) => { if (k.indexOf('fp_c_' + prefix) === 0) st.removeItem(k); }); } catch (e) { } });
 }
 
 // ============================================================
@@ -236,7 +302,7 @@ const SYNC = {
         const paket = all.splice(0, 40);
         const items = paket.map((x) => { const c = Object.assign({}, x); delete c.status; delete c.ts; delete c.pesan; delete c.meta; return c; });
         let res;
-        try { res = await api('skor.kirim', { items }, { tulis: true, timeout: 20000 }); }
+        try { res = await api('skor.kirim', { items }, { tulis: true, tanpaBasi: true, timeout: 20000 }); }
         catch (e) {
           if (e.offline) { this.status = 'offline'; this.emit(); break; }
           if (e.kode === 401) { this.status = 'error'; this.emit(); break; }
@@ -361,7 +427,7 @@ function simpanSesi(token, user) {
 }
 function logout(expired) {
   if (APP.token && !expired) api('logout').catch(() => { });
-  APP.token = null; APP.user = null; LS.del('sesi');
+  APP.token = null; APP.user = null; LS.del('sesi'); CS.hapusPetugas();
   if (expired) toast('Sesi berakhir, silakan login ulang.', 'err');
   location.hash = '#/login';
 }
@@ -442,12 +508,27 @@ function poll(fn, ms) {
 
 // Prefetch data rute saat kursor/jari menyentuh tautan (klik terasa instan)
 const PREFETCH = {};
-document.addEventListener('pointerdown', (e) => {
+const _niat = {};
+['pointerover', 'touchstart', 'focusin', 'pointerdown'].forEach((ev) => document.addEventListener(ev, (e) => {
   const a = e.target.closest && e.target.closest('a[href^="#/"]');
   if (!a) return;
   const h = a.getAttribute('href').slice(1);
-  Object.keys(PREFETCH).forEach((p) => { if (h.indexOf(p) === 0) { try { PREFETCH[p](h); } catch (x) { } } });
-}, { passive: true });
+  if (ev !== 'pointerdown' && Date.now() - (_niat[h] || 0) < 30000) return;   // maks. 1x / 30 dtk per tautan
+  _niat[h] = Date.now();
+  // Cocokkan prefix terpanjang saja (mis. /admin/peserta, bukan /admin)
+  const cocok = Object.keys(PREFETCH).filter((p) => h === p || h.indexOf(p + '/') === 0 || h.indexOf(p + '?') === 0 || (p.slice(-1) === '/' && h.indexOf(p) === 0))
+    .sort((x, y) => y.length - x.length)[0];
+  if (cocok) { try { PREFETCH[cocok](h); } catch (x) { } }
+}, { passive: true }));
+/** Prefetch cache SWR: isi MEM bila belum ada / sudah basi */
+function prefetchSWR(key, loader, ttl) {
+  const c = MEM[key] || CS.get(key);
+  if (c && c.t >= _tulisTs && Date.now() - c.t < (ttl || 15000)) return;
+  if (_pf[key]) return;
+  const ep = _tulisTs;
+  _pf[key] = loader().then((d) => { if (ep === _tulisTs) isiCache(key, d); return d; }).finally(() => { delete _pf[key]; });
+  _pf[key].catch(() => { });
+}
 
 // ---------- Mulai ----------
 async function mulai() {
@@ -456,7 +537,7 @@ async function mulai() {
     navigator.serviceWorker.register('./sw.js').catch(() => { });
   }
   window.addEventListener('hashchange', navigasi);
-  const b = LS.get('c_boot');
+  const b = CS.get('boot');
   if (b) APP.boot = b.d;
   const p = muatBoot().catch((e) => { if (!APP.boot) throw e; });
   if (!APP.boot) {

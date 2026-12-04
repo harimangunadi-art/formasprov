@@ -44,7 +44,15 @@ const pilihBabak = (id, kode, sel) => `<select class="in" id="${id}">${FORMATS(k
 // ============================================================
 // DASHBOARD
 // ============================================================
-PREFETCH['/admin'] = () => { if (APP.user && PERAN_PANEL.includes(APP.user.peran) && !MEM.dash) api('dashboard').then((d) => MEM.dash = { t: Date.now(), d }).catch(() => { }); };
+// Prefetch niat: kunci SAMA PERSIS dengan yang dipakai render (swr) → buka menu = 0 menunggu
+const bolehPanel = () => APP.user && PERAN_PANEL.includes(APP.user.peran);
+PREFETCH['/admin'] = () => { if (bolehPanel()) prefetchSWR('dash', () => apiB('dashboard', {}), 10000); };
+PREFETCH['/admin/peserta'] = () => { if (bolehPanel()) prefetchSWR('peserta', () => apiB('peserta.daftar', {}), 15000); };
+PREFETCH['/admin/hadir'] = () => { if (APP.user && ['admin', 'dos'].includes(APP.user.peran)) prefetchSWR('hadir', () => apiB('hadir.daftar', {}), 10000); };
+PREFETCH['/admin/stand'] = () => { if (APP.user && ['admin', 'dos'].includes(APP.user.peran)) { prefetchSWR('stand', () => apiB('stand.daftar', {}), 15000); prefetchSWR('petugas', () => apiB('petugas.daftar', {}), 15000); } };
+PREFETCH['/admin/dos'] = () => { if (bolehPanel()) prefetchSWR('dos', () => apiB('dos.ringkasan', {}), 6000); };
+PREFETCH['/admin/audit'] = () => { if (bolehPanel()) prefetchSWR('audit', () => apiB('audit.daftar', { limit: 500 }), 10000); };
+PREFETCH['/admin/event'] = () => { };
 route('/admin', async (p, app) => {
   const mb = adminShell(app, '', 'Dashboard');
   mb.innerHTML = '<div class="grid g6">' + '<div class="skel" style="height:130px"></div>'.repeat(6) + '</div>';
@@ -98,7 +106,7 @@ route('/admin/event', async (p, app) => {
       ${b.nomor.map((n) => `<tr><td><b class="num" style="font-size:18px">${esc(n.kode)}</b></td><td>${esc(n.nama)}</td><td>${esc(n.kategori)}</td><td>${esc(n.cabang)}</td><td>${esc(n.gender)}${String(n.gender_campur) === 'true' ? ' <span class="muted small">(boleh campur)</span>' : ''}</td><td>${esc(n.jarak)}</td><td>${esc(n.target_face)}</td><td class="num" style="font-size:18px">${esc(n.poin_maks)}</td><td>${esc(n.arena)}</td><td>${String(n.aktif) === 'false' ? '<span class="badge">Tidak</span>' : '<span class="badge b-ok">Ya</span>'}</td>
         <td><button class="btn sm ghost" data-fmt="${esc(n.kode)}">Format babak</button>${isAdmin() ? `<button class="btn sm ghost" data-ed="${esc(n.kode)}">${ic('edit')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
     const sv = $('#evSave');
-    if (sv) sv.onclick = () => aksi(sv, async () => { await api('master.event', { nama_event: $('#evN').value, tanggal_mulai: $('#evM').value, tanggal_selesai: $('#evS').value, lokasi: $('#evL').value }); await muatBoot(true); }, 'Event disimpan');
+    if (sv) sv.onclick = () => aksi(sv, async () => { await apiTulisBoot('master.event', { nama_event: $('#evN').value, tanggal_mulai: $('#evM').value, tanggal_selesai: $('#evS').value, lokasi: $('#evL').value }); }, 'Event disimpan');
     const na = $('#nAdd'); if (na) na.onclick = () => formNomor({});
   };
   const formNomor = (n) => {
@@ -114,10 +122,10 @@ route('/admin/event', async (p, app) => {
       ${baru ? `<div><label class="f">Salin format babak dari</label>${pilihNomor('nSalin', 'U12 PA')}</div>` : ''}
       <div class="stack" style="padding-top:22px"><label class="chk"><input type="checkbox" id="nAk" ${String(n.aktif) === 'false' ? '' : 'checked'}> Aktif</label><label class="chk"><input type="checkbox" id="nGc" ${String(n.gender_campur) === 'true' ? 'checked' : ''}> Gender boleh campur dalam 1 stand</label></div></div>`,
     [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan', onClick: async (el) => {
-      await api('master.nomor', { kode: $('#nK', el).value.trim(), nama: $('#nN', el).value, kategori: $('#nKt', el).value, cabang: $('#nC', el).value, gender: $('#nG', el).value, jarak: $('#nJ', el).value,
+      await apiTulisBoot('master.nomor', { kode: $('#nK', el).value.trim(), nama: $('#nN', el).value, kategori: $('#nKt', el).value, cabang: $('#nC', el).value, gender: $('#nG', el).value, jarak: $('#nJ', el).value,
         target_face: $('#nT', el).value, poin_maks: Number($('#nP', el).value), poin_min: 0, arena: $('#nA', el).value, aktif: $('#nAk', el).checked, gender_campur: $('#nGc', el).checked, urutan: Number($('#nU', el).value),
         salin_format_dari: baru ? $('#nSalin', el).value : undefined });
-      await muatBoot(true); render(); toast('Nomor lomba disimpan', 'ok');
+      render(); toast('Nomor lomba disimpan', 'ok');
     } }], { wide: true });
   };
   const formFormat = (kode) => {
@@ -131,7 +139,7 @@ route('/admin/event', async (p, app) => {
     isAdmin() ? [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan format', onClick: async (el) => {
       const out = $$('tr[data-i]', el).map((tr) => { const f = rows[Number(tr.dataset.i)]; const o = Object.assign({}, f); $$('[data-k]', tr).forEach((x) => { o[x.dataset.k] = x.type === 'number' ? Number(x.value) : x.value; }); return o; });
       if (out.some((o) => o.jml_panah > 9 || o.jml_panah < 1)) throw new Error('Jumlah panah 1–9.');
-      await api('master.format', { rows: out }); await muatBoot(true); toast('Format disimpan', 'ok');
+      await apiTulisBoot('master.format', { rows: out }); toast('Format disimpan', 'ok');
     } }] : [], { wide: true });
     if (!isAdmin()) $$('input,select', m.el).forEach((x) => x.disabled = true);
   };
@@ -140,7 +148,7 @@ route('/admin/event', async (p, app) => {
     const ed = e.target.closest('[data-ed]'); if (ed) return formNomor(NOMOR(ed.dataset.ed));
   });
   render();
-  muatBoot(true).then(render).catch(() => { });
+  muatBoot().then(render).catch(() => { });
 }, { peran: ['admin', 'dos'] });
 
 // ============================================================
@@ -400,7 +408,7 @@ route('/admin/stand', async (p, app) => {
   mb.addEventListener('click', async (e) => {
     const t = e.target.closest('[data-a]'); if (t && t.closest('#seg')) { arena = t.dataset.a; LS.set('st_arena', arena); return render(); }
     const b = e.target.closest('button,a'); if (!b) return;
-    if (b.id === 'jmlB') { stands = await aksi(b, () => api('stand.buat', { arena, jumlah: Number($('#jml').value) }), 'Jumlah stand diperbarui'); swrDrop('stand'); await muatBoot(true); return load(true); }
+    if (b.id === 'jmlB') { stands = await aksi(b, () => apiTulisBoot('stand.buat', { arena, jumlah: Number($('#jml').value) }), 'Jumlah stand diperbarui'); swrDrop('stand'); return load(true); }
     if (b.id === 'pAdd') return formPetugas(null);
     if (b.id === 'autoLJ') {
       const n = await tanya('Bagi line judge otomatis', 'Jumlah stand per line judge', { nilai: APP.boot.pengaturan.JML_STAND_PER_LINE_JUDGE || 5, ok: 'Bagi', info: 'Pembagian lama line judge di arena ini akan diganti. Tetap bisa diedit manual.' });
@@ -477,11 +485,11 @@ route('/admin/bantalan', async (p, app) => {
       LS.set('bt_sa_' + kode, $('#bS').value);
       const paksa = terbit ? await konfirmasi('Generate ulang', 'Penempatan sudah dipublikasikan. Generate ulang akan menggantinya (hanya bila belum ada skor).', 'Generate ulang', 'danger') : true;
       if (!paksa) return;
-      const r = await aksi(g, () => api('bantalan.generate', { kode: kodes, babak, mode: LS.get('bt_mode', APP.boot.pengaturan.MODE_MAIN || 'bersamaan'), stand_awal: Number($('#bS').value), campur: $('#bCamp') ? $('#bCamp').checked : undefined, hanya_hadir: $('#bHadir') ? $('#bHadir').checked : false, paksa: terbit }));
-      data = r.lihat; await muatBoot(true); render();
+      const r = await aksi(g, () => apiTulisBoot('bantalan.generate', { kode: kodes, babak, mode: LS.get('bt_mode', APP.boot.pengaturan.MODE_MAIN || 'bersamaan'), stand_awal: Number($('#bS').value), campur: $('#bCamp') ? $('#bCamp').checked : undefined, hanya_hadir: $('#bHadir') ? $('#bHadir').checked : false, paksa: terbit }));
+      data = r.lihat; render();
       toast(`${r.jml_stand} bantalan, ${r.jml_gelombang} gelombang${r.bentrok.length ? ', ' + r.bentrok.filter((b) => b.kontingen).length + ' bentrok kontingen' : ', tanpa bentrok kontingen'}`, r.bentrok.some((b) => b.kontingen) ? '' : 'ok', 5000);
     };
-    const pb = $('#pub'); if (pb) pb.onclick = async () => { await aksi(pb, () => api('bantalan.publikasi', { kode: kodes, babak }), 'Penempatan dipublikasikan'); await muatBoot(true); load(true); };
+    const pb = $('#pub'); if (pb) pb.onclick = async () => { await aksi(pb, () => apiTulisBoot('bantalan.publikasi', { kode: kodes, babak }), 'Penempatan dipublikasikan'); load(true); };
     pasangDnD();
   };
   function standGrid(d) {
@@ -558,7 +566,7 @@ route('/admin/skor', async (p, app) => {
     $('#sK').onchange = (e) => { kode = e.target.value; LS.set('sk_kode', kode); const f = FORMATS(kode); babak = (f.filter((x) => ['berjalan', 'dikunci'].includes(STATUS(kode, x.babak))).pop() || f[0] || {}).babak; data = null; render(); load(); };
     $('#sB').onchange = (e) => { babak = e.target.value; data = null; render(); load(); };
     $('#sq').oninput = (e) => { q = e.target.value; const pos = e.target.selectionStart; render(); const s = $('#sq'); s.focus(); s.setSelectionRange(pos, pos); };
-    const bk = $('#buka'); if (bk) bk.onclick = async () => { const a = await tanya('Buka kembali babak', 'Alasan (berita acara dibuat otomatis)'); if (!a) return; await aksi(bk, () => api('babak.status', { kode, babak, status: 'berjalan', alasan: a }), 'Babak dibuka kembali'); await muatBoot(true); load(true); };
+    const bk = $('#buka'); if (bk) bk.onclick = async () => { const a = await tanya('Buka kembali babak', 'Alasan (berita acara dibuat otomatis)'); if (!a) return; await aksi(bk, () => apiTulisBoot('babak.status', { kode, babak, status: 'berjalan', alasan: a }), 'Babak dibuka kembali'); load(true); };
     const ex = $('#exp'); if (ex) ex.onclick = () => unduhCSV(`skor_${kode}_${babak}.csv`, [['stand', 'posisi', 'nama', 'kontingen'].concat(data.rows[0] ? data.rows[0].seri.map((_, i) => 'seri' + (i + 1)) : []).concat(['total'])].concat(data.rows.map((r) => [r.no_stand, r.posisi, r.nama, r.kontingen].concat(r.seri.map((s) => s ? s.panah.join(' ') + ' = ' + s.total : '')).concat([r.seri.reduce((a, s) => a + (s ? s.total : 0), 0)]))));
   };
   mb.addEventListener('click', (e) => {
@@ -657,12 +665,12 @@ route('/admin/dos', async (p, app) => {
     if (e.target.closest('#kunci')) {
       const n = ring.nomor.find((x) => x.kode === kode);
       if (!(await konfirmasi('Setujui & kunci babak', `Kunci ${n.nama_babak} ${n.kode}? Setelah dikunci, skor hanya bisa dikoreksi bila Admin membuka kembali babak. Draft berita acara hasil babak dibuat otomatis.`, 'Kunci babak'))) return;
-      try { await aksi(e.target.closest('#kunci'), () => api('babak.status', { kode, babak: n.babak, status: 'dikunci' }), 'Babak dikunci'); }
+      try { await aksi(e.target.closest('#kunci'), () => apiTulisBoot('babak.status', { kode, babak: n.babak, status: 'dikunci' }), 'Babak dikunci'); }
       catch (er) {
-        if (/paksa/.test(er.message) && isAdmin() && (await konfirmasi('Kunci paksa?', esc(er.message), 'Kunci paksa', 'danger'))) await aksi(null, () => api('babak.status', { kode, babak: n.babak, status: 'dikunci', paksa: true }), 'Babak dikunci');
+        if (/paksa/.test(er.message) && isAdmin() && (await konfirmasi('Kunci paksa?', esc(er.message), 'Kunci paksa', 'danger'))) await aksi(null, () => apiTulisBoot('babak.status', { kode, babak: n.babak, status: 'dikunci', paksa: true }), 'Babak dikunci');
         else return;
       }
-      await muatBoot(true); load(true);
+      load(true);
     }
   });
   const loadRk = async (force) => {
@@ -706,7 +714,7 @@ route('/admin/pengaturan', async (p, app) => {
     <div class="stack"><div class="card"><div class="card-h"><div><h3>${ic('key')} Kunci API & Token</h3><p>Disimpan di Script Properties, tidak pernah dikirim utuh ke browser</p></div></div><div id="rh"><div class="skel" style="height:120px"></div></div></div>
       <div class="card"><h3>Sistem</h3><p class="muted small">Versi aplikasi ${APP.v}. Server: <code style="word-break:break-all">${esc(FP_CONFIG.GAS_URL)}</code></p>
         <div class="row wrap"><button class="btn sec" id="cr">${ic('refresh')} Segarkan cache server</button><button class="btn sec" id="cl">Bersihkan cache perangkat</button></div></div></div></div>`;
-  $('#pgS').onclick = (e) => aksi(e.target, async () => { const d = {}; $$('[data-pg]').forEach((x) => d[x.dataset.pg] = x.value.trim()); await api('master.pengaturan', d); await muatBoot(true); }, 'Pengaturan disimpan');
+  $('#pgS').onclick = (e) => aksi(e.target, async () => { const d = {}; $$('[data-pg]').forEach((x) => d[x.dataset.pg] = x.value.trim()); await apiTulisBoot('master.pengaturan', d); }, 'Pengaturan disimpan');
   $('#cr').onclick = (e) => aksi(e.target, () => api('cache.reset'), 'Cache server disegarkan');
   $('#cl').onclick = () => { Object.keys(localStorage).filter((k) => k.indexOf('fp_c_') === 0).forEach((k) => localStorage.removeItem(k)); Object.keys(MEM).forEach((k) => delete MEM[k]); toast('Cache perangkat dibersihkan', 'ok'); };
   const rr = (list) => {

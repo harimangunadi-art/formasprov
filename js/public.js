@@ -258,9 +258,11 @@ route('/login', (p, app) => {
     const id = $('#lid').value.trim().toLowerCase();
     if (!id || (isDarurat() ? !pin : pin.length < 6)) { toast(isDarurat() ? 'Isi sandi akses darurat' : 'Lengkapi ID dan 6 digit PIN', 'err'); return; }
     try {
-      const r = await aksi(btn, () => api('login', { id, pin }));
+      const opt = { sesudah: [{ key: 'boot', action: 'boot' }, { key: 'dash', action: 'dashboard' }] };
+      CS.hapusPetugas();
+      const r = await aksi(btn, () => api('login', { id, pin }, opt));
       simpanSesi(r.token, r.user); LS.set('lastId', id);
-      muatBoot(true).catch(() => { });
+      if (!opt.sesudahOk) muatBoot(true).catch(() => { });
       const ke = qparam('ke');
       location.hash = ke ? '#' + ke : berandaPeran(r.user.peran);
     } catch (e) { pin = ''; dots(); if ($('#lpw')) $('#lpw').value = ''; }
