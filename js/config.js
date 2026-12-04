@@ -1,0 +1,1 @@
+window.FP_CONFIG = { GAS_URL: 'https://script.google.com/macros/s/AKfycbzVJQYb6aj2fNIFcNsWkI_gQAZiYYN6fsckr3k7sh0YetsdJ4rgVmIWvd2ximTpZhk7GQ/exec' };

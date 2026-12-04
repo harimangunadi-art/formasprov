@@ -1,0 +1,718 @@
+/* ============================================================
+   FORMASPROV — admin.js
+   Panel Admin / Panitia / TD, DOS, Judge Entry.
+   ============================================================ */
+'use strict';
+
+const MENU = [
+  ['', 'Dashboard', 'dash', ['admin', 'dos', 'judge']],
+  ['event', 'Event & Nomor Lomba', 'trophy', ['admin', 'dos']],
+  ['peserta', 'Peserta', 'users', ['admin', 'dos', 'judge']],
+  ['hadir', 'Daftar Hadir', 'userck', ['admin', 'dos']],
+  ['stand', 'Stand & Petugas', 'grid', ['admin', 'dos']],
+  ['bantalan', 'Bantalan', 'target', ['admin', 'dos', 'judge']],
+  ['skor', 'Babak & Skor', 'board', ['admin', 'dos', 'judge']],
+  ['dos', 'Panel DOS', 'mega', ['admin', 'dos', 'judge']],
+  ['audit', 'Audit Log', 'hist', ['admin', 'dos', 'judge']],
+  ['pengaturan', 'Pengaturan', 'gear', ['admin']]
+];
+const PERAN_PANEL = ['admin', 'dos', 'judge'];
+const isAdmin = () => APP.user && APP.user.peran === 'admin';
+
+function adminShell(app, aktif, judul, kanan) {
+  const u = APP.user;
+  const ev = (APP.boot.event && APP.boot.event.nama_event) || APP.boot.pengaturan.NAMA_EVENT || 'FORMASPROV';
+  const berjalan = (APP.boot.status || []).filter((s) => s.status === 'berjalan').length;
+  app.innerHTML = `<div class="shell">
+    <aside class="side" id="side"><a class="brand" href="#/admin"><span class="logo">${ic('target')}</span><span>FORMASPROV<small>Panel Panitia / DOS</small></span></a>
+      <nav>${MENU.filter((m) => m[3].includes(u.peran)).map((m) => `<a href="#/admin${m[0] ? '/' + m[0] : ''}" class="${aktif === m[0] ? 'on' : ''}">${ic(m[2])} ${m[1]}</a>`).join('')}
+        ${['admin', 'judge'].includes(u.peran) ? `<a href="#/scorer">${ic('send')} Input Skor</a>` : ''}
+        <a href="#/" target="_blank">${ic('eye')} Live Publik</a></nav>
+      <div class="foot"><div class="row"><span class="avatar">${esc((u.nama || '?').split(' ').map((x) => x[0]).slice(0, 2).join('').toUpperCase())}</span><div><b>${esc(u.nama)}</b><div class="small" style="color:#9FB3D1">${esc(LABEL_PERAN[u.peran])}</div></div></div>
+        <a href="javascript:void(0)" id="lo">${ic('out')} Logout</a></div></aside>
+    <div class="main"><div class="mtop"><button class="btn ghost sm burger" id="bg">${ic('menu')}</button><h2 class="truncate">${esc(judul)}</h2>
+      ${berjalan ? `<span class="badge b-or hide-m">● ${berjalan} babak berjalan</span>` : ''}<div class="sp" style="flex:1"></div><span class="muted small hide-m">${esc(ev)}</span>${kanan || ''}</div>
+      <div class="mbody" id="mb"></div></div></div>`;
+  $('#lo').onclick = () => logout();
+  $('#bg').onclick = () => $('#side').classList.toggle('open');
+  $('#side').addEventListener('click', (e) => { if (e.target.closest('a')) $('#side').classList.remove('open'); });
+  return $('#mb');
+}
+const pilihNomor = (id, sel, opt) => `<select class="in" id="${id}" ${opt && opt.multi ? 'multiple size="6"' : ''}>${(opt && opt.semua) ? '<option value="">Semua nomor</option>' : ''}${APP.boot.nomor.filter((n) => n.aktif !== false && String(n.aktif) !== 'false').map((n) => `<option value="${esc(n.kode)}" ${n.kode === sel ? 'selected' : ''}>${esc(n.kode)} — ${esc(n.nama)}</option>`).join('')}</select>`;
+const pilihBabak = (id, kode, sel) => `<select class="in" id="${id}">${FORMATS(kode).map((f) => `<option value="${f.babak}" ${f.babak === sel ? 'selected' : ''}>${esc(f.nama_babak)} (${STATUS(kode, f.babak)})</option>`).join('')}</select>`;
+
+// ============================================================
+// DASHBOARD
+// ============================================================
+PREFETCH['/admin'] = () => { if (APP.user && PERAN_PANEL.includes(APP.user.peran) && !MEM.dash) api('dashboard').then((d) => MEM.dash = { t: Date.now(), d }).catch(() => { }); };
+route('/admin', async (p, app) => {
+  const mb = adminShell(app, '', 'Dashboard');
+  mb.innerHTML = '<div class="grid g6">' + '<div class="skel" style="height:130px"></div>'.repeat(6) + '</div>';
+  const TAHAP = ['Setup', 'Impor', 'Daftar Hadir', 'Bantalan', 'Kualifikasi', 'Eliminasi', 'Juara', 'Berita Acara'];
+  const render = (d) => {
+    const pct = d.peserta ? Math.round(d.hadir / d.peserta * 100) : 0;
+    mb.innerHTML = `<div class="grid g6">
+      ${kpi('Peserta Terdaftar', d.peserta, d.nomor + ' nomor lomba', 'users')}
+      ${kpi('Hadir', d.hadir, pct + '% check-in', 'checkc', 'color:var(--ok)')}
+      ${kpi('Bantalan Dipublikasi', d.terbit + '/' + d.nomor, 'kualifikasi', 'target')}
+      ${kpi('Seri Terinput', d.seri_persen + '%', 'babak berjalan', 'chart', '', 'color:var(--orange)')}
+      ${kpi('Tie Menunggu', d.tie, 'shoot off penentu', 'flag', '', '', d.tie ? '<span class="badge b-tie">PERLU AKSI</span>' : '')}
+      ${kpi('Juara Ditetapkan', d.juara + '/' + d.nomor, 'nomor lomba', 'trophy')}</div>
+    <div class="card" style="margin-top:20px"><div class="card-h"><h3>Alur Operasional Turnamen</h3><span class="muted small">Tahap ${d.tahap} dari 8</span></div>
+      <div class="steps">${TAHAP.map((t, i) => `<div class="step ${i + 1 < d.tahap ? 'done' : i + 1 === d.tahap ? 'now' : ''}"><i>${i + 1 < d.tahap ? '✓' : i + 1}</i><span class="truncate">${t}</span></div>`).join('')}</div></div>
+    <div class="card pad0" style="margin-top:20px"><div class="card-h" style="padding:18px 20px 0"><div><h3>Monitoring Nomor Lomba</h3><p>Progres input seri dan kontrol kunci babak</p></div><a class="btn sm navy" href="#/admin/dos">Panel DOS</a></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Kode</th><th>Nomor Lomba</th><th>Babak Aktif</th><th>Status</th><th style="min-width:160px">Progres</th><th></th></tr></thead><tbody>
+      ${d.monitoring.map((n) => `<tr><td><b class="num" style="font-size:20px">${esc(n.kode)}</b></td><td>${esc(n.nama)}</td><td>${esc(n.nama_babak)}${n.status === 'berjalan' ? ` <span class="muted small">seri ${n.seri_berjalan || 0}/${n.jml_seri}</span>` : ''}</td>
+        <td>${n.tie.some((t) => t.penentu) || n.match_so.length ? `<span class="badge b-tie">${n.tie.filter((t) => t.penentu).length + n.match_so.length} TIE</span>` : n.status === 'berjalan' && n.progres === 100 ? '<span class="badge b-info">SIAP KUNCI</span>' : badgeStatus(n.status)}</td>
+        <td><div class="row"><div class="prog grow ${n.progres === 100 ? 'done' : ''}"><i style="width:${n.progres || 0}%"></i></div><b class="small">${n.progres || 0}%</b></div></td>
+        <td style="text-align:right">${n.status === 'belum' ? `<a class="btn sm sec" href="#/admin/bantalan?kode=${encodeURIComponent(n.kode)}">Generate</a>` : n.status === 'draft' ? `<a class="btn sm" href="#/admin/bantalan?kode=${encodeURIComponent(n.kode)}&babak=${n.babak}">Publikasi</a>` : `<a class="btn sm" href="#/admin/dos?kode=${encodeURIComponent(n.kode)}">Panel DOS</a>`}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="grid g3" style="margin-top:20px">${d.arena.map((a) => `<div class="card"><div class="row between"><span class="badge b-navy">ARENA ${esc(a.nama.toUpperCase())}</span><span class="small" style="color:var(--ok)">● ${navigator.onLine ? 'Online' : 'Offline'}</span></div>
+      <div class="num" style="font-size:40px;margin:12px 0 4px">${a.aktif} Stand Aktif</div><div class="muted small">${a.rusak ? a.rusak + ' stand rusak · ' : ''}${a.peserta} pegiat</div>
+      <div class="row" style="margin-top:14px"><span class="pos pos-A" style="width:12px;height:12px"></span><span class="pos pos-B" style="width:12px;height:12px"></span><span class="pos pos-C" style="width:12px;height:12px"></span><span class="pos pos-D" style="width:12px;height:12px"></span><span class="sp" style="flex:1"></span><a href="#/admin/stand" style="color:var(--orange);font-weight:600;font-size:13px;text-decoration:none">Lihat Stand →</a></div></div>`).join('')}
+      <div class="card"><div class="card-h"><h3>Audit Log Terbaru</h3><a href="#/admin/audit" style="color:var(--orange);font-weight:600;font-size:13px;text-decoration:none">Semua Log</a></div>
+        ${d.audit.map((a) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line);align-items:flex-start">${ic('checkc')}<div class="grow"><div class="small"><b>${esc(a.aksi)}</b> ${esc(a.id_baris)}</div><div class="muted small">${esc(a.id_petugas)}</div></div><span class="muted small">${fmtJam(a.waktu)}</span></div>`).join('') || '<p class="muted">Belum ada aktivitas.</p>'}</div></div>`;
+  };
+  await swr('dash', () => api('dashboard'), render, { ttl: 10000 });
+  poll(() => swr('dash', () => api('dashboard'), render, { force: true }), 20000);
+}, { peran: PERAN_PANEL });
+function kpi(lbl, val, sub, icon, subStyle, valStyle, extra) {
+  return `<div class="card kpi"><div class="lbl"><span>${lbl}</span>${extra || ic(icon)}</div><div class="val num" style="${valStyle || ''}">${val}</div><div class="small" style="${subStyle || 'color:var(--text-2)'}">${sub}</div></div>`;
+}
+
+// ============================================================
+// EVENT & NOMOR LOMBA & FORMAT BABAK (F-03, F-04)
+// ============================================================
+route('/admin/event', async (p, app) => {
+  const mb = adminShell(app, 'event', 'Event & Nomor Lomba');
+  const render = () => {
+    const b = APP.boot, ev = b.event || {};
+    mb.innerHTML = `<div class="grid g2"><div class="card"><div class="card-h"><h3>Informasi Event</h3></div>
+      <div class="stack"><div><label class="f">Nama event</label><input class="in" id="evN" value="${esc(ev.nama_event || '')}"></div>
+      <div class="row"><div class="grow"><label class="f">Tanggal mulai</label><input type="date" class="in" id="evM" value="${esc(String(ev.tanggal_mulai || '').slice(0, 10))}"></div><div class="grow"><label class="f">Tanggal selesai</label><input type="date" class="in" id="evS" value="${esc(String(ev.tanggal_selesai || '').slice(0, 10))}"></div></div>
+      <div><label class="f">Lokasi</label><input class="in" id="evL" value="${esc(ev.lokasi || '')}"></div>
+      ${isAdmin() ? '<button class="btn" id="evSave">Simpan event</button>' : ''}</div></div>
+      <div class="card"><div class="card-h"><h3>Arena</h3></div>${b.arena.map((a) => `<div class="row between" style="padding:10px 0;border-top:1px solid var(--line)"><div><b>${esc(a.nama)}</b><div class="muted small">${esc(a.keterangan || '')}</div></div><span class="badge b-info">${esc(a.jumlah_stand)} stand</span></div>`).join('')}
+      <p class="muted small">Jumlah stand diatur di menu Stand & Petugas.</p></div></div>
+      <div class="card pad0" style="margin-top:20px"><div class="card-h" style="padding:18px 20px 0"><div><h3>Nomor Lomba</h3><p>Target face, poin maksimal, dan arena dapat diubah Admin</p></div>${isAdmin() ? `<button class="btn sm" id="nAdd">${ic('plus')} Nomor lomba</button>` : ''}</div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Kode</th><th>Nama</th><th>Kategori</th><th>Cabang</th><th>Gender</th><th>Jarak</th><th>Target face</th><th>Poin maks</th><th>Arena</th><th>Aktif</th><th></th></tr></thead><tbody>
+      ${b.nomor.map((n) => `<tr><td><b class="num" style="font-size:18px">${esc(n.kode)}</b></td><td>${esc(n.nama)}</td><td>${esc(n.kategori)}</td><td>${esc(n.cabang)}</td><td>${esc(n.gender)}${String(n.gender_campur) === 'true' ? ' <span class="muted small">(boleh campur)</span>' : ''}</td><td>${esc(n.jarak)}</td><td>${esc(n.target_face)}</td><td class="num" style="font-size:18px">${esc(n.poin_maks)}</td><td>${esc(n.arena)}</td><td>${String(n.aktif) === 'false' ? '<span class="badge">Tidak</span>' : '<span class="badge b-ok">Ya</span>'}</td>
+        <td><button class="btn sm ghost" data-fmt="${esc(n.kode)}">Format babak</button>${isAdmin() ? `<button class="btn sm ghost" data-ed="${esc(n.kode)}">${ic('edit')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
+    const sv = $('#evSave');
+    if (sv) sv.onclick = () => aksi(sv, async () => { await api('master.event', { nama_event: $('#evN').value, tanggal_mulai: $('#evM').value, tanggal_selesai: $('#evS').value, lokasi: $('#evL').value }); await muatBoot(true); }, 'Event disimpan');
+    const na = $('#nAdd'); if (na) na.onclick = () => formNomor({});
+  };
+  const formNomor = (n) => {
+    const baru = !n.kode;
+    const opt = (arr, v) => arr.map((x) => `<option ${String(x) === String(v) ? 'selected' : ''}>${x}</option>`).join('');
+    modal(baru ? 'Tambah nomor lomba' : 'Ubah ' + n.kode, `<div class="grid g2">
+      <div><label class="f">Kode</label><input class="in" id="nK" value="${esc(n.kode || '')}" ${baru ? '' : 'disabled'}></div><div><label class="f">Nama</label><input class="in" id="nN" value="${esc(n.nama || '')}"></div>
+      <div><label class="f">Kategori</label><select class="in" id="nKt">${opt(['Utama', 'Eksibisi'], n.kategori)}</select></div><div><label class="f">Cabang</label><select class="in" id="nC">${opt(['Horsebow', 'Jemparingan', 'Zhamby'], n.cabang)}</select></div>
+      <div><label class="f">Gender (L/P/C=campur)</label><select class="in" id="nG">${opt(['P', 'L', 'C'], n.gender)}</select></div><div><label class="f">Jarak</label><input class="in" id="nJ" value="${esc(n.jarak || '')}"></div>
+      <div><label class="f">Target face</label><select class="in" id="nT">${opt(Object.keys(APP.boot.keypad), n.target_face)}</select></div><div><label class="f">Poin maksimal</label><input type="number" class="in" id="nP" value="${esc(n.poin_maks || 6)}"></div>
+      <div><label class="f">Arena</label><select class="in" id="nA">${APP.boot.arena.map((a) => `<option value="${a.id_arena}" ${a.id_arena === n.arena ? 'selected' : ''}>${esc(a.nama)}</option>`).join('')}</select></div>
+      <div><label class="f">Urutan tampil</label><input type="number" class="in" id="nU" value="${esc(n.urutan || 99)}"></div>
+      ${baru ? `<div><label class="f">Salin format babak dari</label>${pilihNomor('nSalin', 'U12 PA')}</div>` : ''}
+      <div class="stack" style="padding-top:22px"><label class="chk"><input type="checkbox" id="nAk" ${String(n.aktif) === 'false' ? '' : 'checked'}> Aktif</label><label class="chk"><input type="checkbox" id="nGc" ${String(n.gender_campur) === 'true' ? 'checked' : ''}> Gender boleh campur dalam 1 stand</label></div></div>`,
+    [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan', onClick: async (el) => {
+      await api('master.nomor', { kode: $('#nK', el).value.trim(), nama: $('#nN', el).value, kategori: $('#nKt', el).value, cabang: $('#nC', el).value, gender: $('#nG', el).value, jarak: $('#nJ', el).value,
+        target_face: $('#nT', el).value, poin_maks: Number($('#nP', el).value), poin_min: 0, arena: $('#nA', el).value, aktif: $('#nAk', el).checked, gender_campur: $('#nGc', el).checked, urutan: Number($('#nU', el).value),
+        salin_format_dari: baru ? $('#nSalin', el).value : undefined });
+      await muatBoot(true); render(); toast('Nomor lomba disimpan', 'ok');
+    } }], { wide: true });
+  };
+  const formFormat = (kode) => {
+    const rows = FORMATS(kode);
+    const m = modal('Format babak — ' + kode, `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Babak</th><th>Nama</th><th>Seri</th><th>Panah</th><th>Waktu (dtk)</th><th>Skema</th><th>Penilaian</th><th>Lolos</th></tr></thead><tbody>
+      ${rows.map((f, i) => `<tr data-i="${i}"><td><b>${esc(f.babak)}</b></td><td><input class="in" data-k="nama_babak" value="${esc(f.nama_babak)}"></td>
+        <td><input class="in" type="number" data-k="jml_seri" value="${f.jml_seri}" style="width:70px"></td><td><input class="in" type="number" data-k="jml_panah" value="${f.jml_panah}" style="width:70px" max="9"></td>
+        <td><input class="in" type="number" data-k="waktu_detik" value="${f.waktu_detik}" style="width:90px"></td>
+        <td><select class="in" data-k="skema">${['AB', 'ABC', 'ABCD'].map((s) => `<option ${s === f.skema ? 'selected' : ''}>${s}</option>`).join('')}</select></td>
+        <td>${esc(f.penilaian)}</td><td><input class="in" type="number" data-k="jml_lolos" value="${f.jml_lolos}" style="width:70px"></td></tr>`).join('')}</tbody></table></div>`,
+    isAdmin() ? [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan format', onClick: async (el) => {
+      const out = $$('tr[data-i]', el).map((tr) => { const f = rows[Number(tr.dataset.i)]; const o = Object.assign({}, f); $$('[data-k]', tr).forEach((x) => { o[x.dataset.k] = x.type === 'number' ? Number(x.value) : x.value; }); return o; });
+      if (out.some((o) => o.jml_panah > 9 || o.jml_panah < 1)) throw new Error('Jumlah panah 1–9.');
+      await api('master.format', { rows: out }); await muatBoot(true); toast('Format disimpan', 'ok');
+    } }] : [], { wide: true });
+    if (!isAdmin()) $$('input,select', m.el).forEach((x) => x.disabled = true);
+  };
+  mb.addEventListener('click', (e) => {
+    const f = e.target.closest('[data-fmt]'); if (f) return formFormat(f.dataset.fmt);
+    const ed = e.target.closest('[data-ed]'); if (ed) return formNomor(NOMOR(ed.dataset.ed));
+  });
+  render();
+  muatBoot(true).then(render).catch(() => { });
+}, { peran: ['admin', 'dos'] });
+
+// ============================================================
+// PESERTA + IMPOR (F-01, F-90, F-91)
+// ============================================================
+route('/admin/peserta', async (p, app) => {
+  const mb = adminShell(app, 'peserta', 'Peserta', isAdmin() ? `<button class="btn sm sec" id="tAdd">${ic('plus')} Tambah</button><button class="btn sm" id="tImp">${ic('upload')} Impor</button>` : '');
+  let data = [], f = { q: '', kode: qparam('kode') || '', status: '' };
+  mb.innerHTML = `<div class="card pad0"><div class="row wrap" style="padding:14px 16px;gap:10px"><div class="grow" style="min-width:220px;position:relative"><input class="in" id="fq" placeholder="Cari nama, kontingen, klub, no. dada…"></div>
+    <div style="min-width:220px">${pilihNomor('fk', f.kode, { semua: true })}</div>
+    <select class="in" id="fs" style="width:150px"><option value="">Semua status</option>${['aktif', 'DNS', 'mundur', 'DQ', 'diganti'].map((s) => `<option>${s}</option>`).join('')}</select><span class="muted small" id="cnt"></span></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>No</th><th>Nama</th><th>G</th><th>Kontingen</th><th>Klub</th><th>Nomor</th><th>No. HP</th><th>Hadir</th><th>Status</th><th></th></tr></thead><tbody id="tb"><tr><td colspan="10"><div class="skel" style="height:200px"></div></td></tr></tbody></table></div></div>`;
+  const render = () => {
+    const q = f.q.toLowerCase();
+    const rows = data.filter((x) => (!f.kode || x.kode_nomor === f.kode) && (!f.status || x.status === f.status) && (!q || [x.nama, x.kontingen, x.klub, x.no_urut].join(' ').toLowerCase().includes(q)));
+    $('#cnt').textContent = rows.length + ' dari ' + data.length + ' peserta';
+    $('#tb').innerHTML = rows.slice(0, 800).map((x) => `<tr><td class="num">${esc(x.no_urut)}</td><td><b>${esc(x.nama)}</b></td><td>${esc(x.gender)}</td><td>${esc(x.kontingen)}</td><td>${esc(x.klub)}</td><td><span class="badge b-info">${esc(x.kode_nomor)}</span></td><td>${esc(x.no_hp)}</td>
+      <td>${x.hadir ? `<span class="badge b-ok">${fmtJam(x.hadir)}</span>` : '<span class="badge">Belum</span>'}</td>
+      <td>${x.status === 'aktif' ? '<span class="badge b-ok">aktif</span>' : `<span class="badge ${x.status === 'DQ' ? 'b-err' : ''}">${esc(x.status)}</span>`}</td>
+      <td style="white-space:nowrap">${isAdmin() ? `<button class="btn sm ghost" data-e="${x.id_peserta}" title="Ubah">${ic('edit')}</button><button class="btn sm ghost" data-st="${x.id_peserta}">Status</button>${x.status === 'aktif' ? `<button class="btn sm ghost" data-g="${x.id_peserta}">Ganti</button>` : ''}` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Belum ada peserta. Klik Impor untuk memasukkan data.</td></tr>';
+  };
+  const load = (force) => swr('peserta', () => api('peserta.daftar'), (d) => { data = d; render(); }, { ttl: 15000, force });
+  $('#fq').oninput = (e) => { f.q = e.target.value; render(); };
+  $('#fk').onchange = (e) => { f.kode = e.target.value; render(); };
+  $('#fs').onchange = (e) => { f.status = e.target.value; render(); };
+  const byId = (id) => data.find((x) => x.id_peserta === id);
+  const formPeserta = (x) => modal(x ? 'Ubah peserta' : 'Tambah peserta', `<div class="grid g2">
+      <div><label class="f">Nama</label><input class="in" id="pN" value="${esc(x ? x.nama : '')}"></div><div><label class="f">Nomor lomba</label>${pilihNomor('pK', x ? x.kode_nomor : '')}</div>
+      <div><label class="f">Gender</label><select class="in" id="pG"><option value="">(ikuti nomor)</option><option ${x && x.gender === 'P' ? 'selected' : ''}>P</option><option ${x && x.gender === 'L' ? 'selected' : ''}>L</option></select></div>
+      <div><label class="f">Tanggal lahir</label><input class="in" type="date" id="pT" value="${esc(x ? String(x.tgl_lahir).slice(0, 10) : '')}"></div>
+      <div><label class="f">Kontingen</label><input class="in" id="pKt" value="${esc(x ? x.kontingen : '')}"></div><div><label class="f">Klub</label><input class="in" id="pKl" value="${esc(x ? x.klub : '')}"></div>
+      <div><label class="f">No. HP / WA</label><input class="in" id="pH" value="${esc(x ? x.no_hp : '')}"></div>${x ? '<div><label class="f">Alasan perubahan</label><input class="in" id="pA"></div>' : ''}</div>`,
+  [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan', onClick: async (el) => {
+    await api('peserta.simpan', { id_peserta: x ? x.id_peserta : undefined, nama: $('#pN', el).value, kode_nomor: $('#pK', el).value, gender: $('#pG', el).value, tgl_lahir: $('#pT', el).value,
+      kontingen: $('#pKt', el).value, klub: $('#pKl', el).value, no_hp: $('#pH', el).value, alasan: x ? $('#pA', el).value : '' });
+    toast('Tersimpan', 'ok'); load(true);
+  } }], { wide: true });
+  mb.addEventListener('click', async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.e) formPeserta(byId(b.dataset.e));
+    if (b.dataset.st) {
+      const x = byId(b.dataset.st);
+      modal('Status ' + x.nama, `<label class="f">Status baru</label><select class="in" id="sS">${['aktif', 'DNS', 'mundur', 'DQ'].map((s) => `<option ${s === x.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
+        <p class="muted small">DNS = tidak hadir (sebelum generate). Mundur/DQ: slot dikosongkan, skor dibekukan, tidak ikut peringkat lolos. Berita acara draft dibuat otomatis.</p>
+        <label class="f">Alasan</label><input class="in" id="sA">`, [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan', cls: 'danger', onClick: async (el) => {
+        await api('peserta.status', { id_peserta: x.id_peserta, status: $('#sS', el).value, alasan: $('#sA', el).value }); toast('Status diubah', 'ok'); load(true);
+      } }]);
+    }
+    if (b.dataset.g) {
+      const x = byId(b.dataset.g);
+      modal('Ganti peserta: ' + x.nama, `<p class="muted" style="margin-top:0">Pengganti dari kontingen yang sama (${esc(x.kontingen)}). Stand & posisi dipertahankan.</p>
+        <div class="stack"><div><label class="f">Nama pengganti</label><input class="in" id="gN"></div><div><label class="f">Klub</label><input class="in" id="gK" value="${esc(x.klub)}"></div><div><label class="f">No. HP</label><input class="in" id="gH"></div><div><label class="f">Alasan</label><input class="in" id="gA"></div></div>`,
+      [{ label: 'Batal', cls: 'sec' }, { label: 'Ganti peserta', onClick: async (el) => {
+        await api('peserta.ganti', { id_lama: x.id_peserta, nama_baru: $('#gN', el).value, klub: $('#gK', el).value, no_hp: $('#gH', el).value, alasan: $('#gA', el).value }); toast('Peserta diganti', 'ok'); load(true);
+      } }]);
+    }
+  });
+  const ta = $('#tAdd'); if (ta) ta.onclick = () => formPeserta(null);
+  const ti = $('#tImp'); if (ti) ti.onclick = () => imporWizard(() => load(true));
+  await load();
+}, { peran: PERAN_PANEL });
+
+/** Wizard impor: file Excel/CSV atau link Google Sheets → pemetaan kolom → pratinjau → impor */
+function imporWizard(selesai) {
+  let header = [], rows = [], sumber = '';
+  const KOLOM = [['nama', 'Nama', /nama|name/i], ['gender', 'Gender', /gender|jenis.?kelamin|jk|l\/p|sex/i], ['tgl_lahir', 'Tgl lahir', /lahir|birth|tgl/i],
+    ['kontingen', 'Kontingen', /kontingen|kota|kab|daerah|provinsi|asal/i], ['klub', 'Klub', /klub|club|perkumpulan/i], ['kode_nomor', 'Nomor lomba', /nomor|kategori|kelas|lomba|event|kode/i], ['no_hp', 'No. HP', /hp|telp|phone|wa|whatsapp/i]];
+  const m = modal('Impor peserta', `<div id="iw"><div class="grid g2">
+      <label class="dz" id="dz">${ic('upload')}<div style="font-weight:700;margin-top:6px">Pilih file Excel (.xlsx) atau CSV</div><div class="muted small">atau seret file ke sini</div><input type="file" id="fi" accept=".xlsx,.xls,.csv" hidden></label>
+      <div class="card" style="box-shadow:none"><label class="f">Atau link Google Sheets</label><input class="in" id="gs" placeholder="https://docs.google.com/spreadsheets/d/..."><button class="btn sec block" style="margin-top:10px" id="gsB">Baca Sheets</button>
+      <p class="muted small">Sheets harus bisa dibuka oleh akun Google pemilik aplikasi.</p></div></div>
+      <p class="muted small">Kolom yang dikenali: nama, gender, tgl lahir, kontingen, klub, nomor lomba (kode seperti "U12 PA" atau nama lengkap), no HP.</p></div>`, [], { wide: true, sticky: true });
+  const el = m.el;
+  const parseFile = async (file) => {
+    sumber = file.name;
+    if (/\.csv$/i.test(file.name)) {
+      const txt = await file.text();
+      const sep = (txt.split('\n')[0].match(/;/g) || []).length > (txt.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+      const arr = parseCSV(txt, sep);
+      header = arr[0] || []; rows = arr.slice(1).filter((r) => r.join('').trim());
+    } else {
+      await muatScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const arr = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+      header = arr[0] || []; rows = arr.slice(1).filter((r) => r.join('').trim());
+    }
+    pemetaan();
+  };
+  $('#fi', el).onchange = (e) => e.target.files[0] && parseFile(e.target.files[0]).catch((x) => toast(x.message, 'err'));
+  const dz = $('#dz', el);
+  dz.ondragover = (e) => { e.preventDefault(); dz.style.borderColor = 'var(--orange)'; };
+  dz.ondrop = (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) parseFile(f).catch((x) => toast(x.message, 'err')); };
+  $('#gsB', el).onclick = (e) => aksi(e.target, async () => { const r = await api('peserta.imporSheet', { url: $('#gs', el).value }); header = r.header; rows = r.rows; sumber = 'Google Sheets'; pemetaan(); });
+
+  function pemetaan() {
+    const auto = {};
+    KOLOM.forEach(([k, , re]) => { const i = header.findIndex((h, idx) => re.test(String(h)) && !Object.values(auto).includes(idx)); auto[k] = i; });
+    $('#iw', el).innerHTML = `<p><b>${rows.length}</b> baris dari <b>${esc(sumber)}</b>. Cocokkan kolom:</p><div class="grid g4">${KOLOM.map(([k, l]) => `<div><label class="f">${l}${['nama', 'kontingen', 'kode_nomor'].includes(k) ? ' *' : ''}</label>
+      <select class="in" data-map="${k}"><option value="-1">— tidak ada —</option>${header.map((h, i) => `<option value="${i}" ${auto[k] === i ? 'selected' : ''}>${esc(h || 'Kolom ' + (i + 1))}</option>`).join('')}</select></div>`).join('')}</div>
+      <div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn" id="cek">Pratinjau & periksa</button></div><div id="pv"></div>`;
+    $('#cek', el).onclick = (e) => aksi(e.target, pratinjau);
+  }
+  const ambil = () => {
+    const map = {}; $$('[data-map]', el).forEach((s) => map[s.dataset.map] = Number(s.value));
+    return rows.map((r, i) => { const o = { _baris: i + 2 }; Object.keys(map).forEach((k) => { if (map[k] >= 0) o[k] = r[map[k]]; }); return o; });
+  };
+  async function pratinjau() {
+    const data = ambil();
+    let tot = { valid: 0, masalah: [], per_nomor: {} };
+    for (let i = 0; i < data.length; i += 500) {
+      const r = await api('peserta.impor', { rows: data.slice(i, i + 500), dryRun: true });
+      tot.valid += r.valid; tot.masalah = tot.masalah.concat(r.masalah);
+      Object.keys(r.per_nomor).forEach((k) => tot.per_nomor[k] = (tot.per_nomor[k] || 0) + r.per_nomor[k]);
+    }
+    $('#pv', el).innerHTML = `<div class="grid g2" style="margin-top:16px"><div class="card" style="box-shadow:none"><h3 style="color:var(--ok)">${tot.valid} baris valid</h3>
+      <div class="row wrap" style="margin-top:8px">${Object.keys(tot.per_nomor).map((k) => `<span class="badge b-info">${esc(k)}: ${tot.per_nomor[k]}</span>`).join('')}</div></div>
+      <div class="card" style="box-shadow:none"><h3 style="color:${tot.masalah.length ? 'var(--danger)' : 'var(--ok)'}">${tot.masalah.length} baris bermasalah</h3>
+      <div style="max-height:220px;overflow:auto;margin-top:8px">${tot.masalah.map((x) => `<div class="small" style="padding:4px 0;border-top:1px solid var(--line)">Baris ${x.baris}: <b>${esc(x.nama || '-')}</b> — ${esc(x.alasan)}</div>`).join('')}</div></div></div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn sec" id="unduhM" ${tot.masalah.length ? '' : 'disabled'}>${ic('dl')} Unduh laporan masalah</button><button class="btn ok" id="go" ${tot.valid ? '' : 'disabled'}>Impor ${tot.valid} peserta</button></div>`;
+    $('#unduhM', el).onclick = () => unduhCSV('masalah_impor.csv', [['baris', 'nama', 'alasan']].concat(tot.masalah.map((x) => [x.baris, x.nama, x.alasan])));
+    $('#go', el).onclick = (e) => aksi(e.target, async () => {
+      let n = 0;
+      for (let i = 0; i < data.length; i += 500) { const r = await api('peserta.impor', { rows: data.slice(i, i + 500), sumber }); n += r.disimpan || 0; }
+      m.close(); swrDrop('peserta'); toast(n + ' peserta diimpor', 'ok'); selesai && selesai();
+    });
+  }
+}
+function parseCSV(txt, sep) {
+  const out = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < txt.length; i++) {
+    const c = txt[i];
+    if (q) { if (c === '"') { if (txt[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === sep) { row.push(cur); cur = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && txt[i + 1] === '\n') i++; row.push(cur); out.push(row); row = []; cur = ''; }
+    else cur += c;
+  }
+  if (cur || row.length) { row.push(cur); out.push(row); }
+  return out;
+}
+function unduhCSV(nama, rows) {
+  const csv = rows.map((r) => r.map((x) => '"' + String(x == null ? '' : x).replace(/"/g, '""') + '"').join(',')).join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = nama; a.click();
+}
+
+// ============================================================
+// DAFTAR HADIR (F-31, F-32, F-33)
+// ============================================================
+route('/admin/hadir', async (p, app) => {
+  const mb = adminShell(app, 'hadir', 'Daftar Hadir', isAdmin() ? `<button class="btn sm" id="scanB">${ic('qr')} Pindai QR</button><button class="btn sm sec" id="mejaB">QR Meja</button>` : '');
+  let data = { peserta: [], rekap: [] }, q = '', fk = '';
+  mb.innerHTML = `<div class="grid g4" id="rk"></div><div class="card pad0" style="margin-top:20px"><div class="row wrap" style="padding:14px 16px;gap:10px"><input class="in grow" id="hq" placeholder="Cari nama / kontingen…" style="min-width:200px"><div style="min-width:220px">${pilihNomor('hk', '', { semua: true })}</div>
+    <button class="btn sm sec" id="unduh">${ic('dl')} Ekspor CSV</button></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>No</th><th>Nama</th><th>Kontingen</th><th>Nomor</th><th>Status</th><th>Hadir</th><th></th></tr></thead><tbody id="ht"></tbody></table></div></div>`;
+  const render = () => {
+    $('#rk').innerHTML = data.rekap.map((r) => `<div class="card"><div class="row between"><b class="num" style="font-size:22px">${esc(r.kode)}</b><span class="small muted">${r.hadir}/${r.total}</span></div><div class="prog ${r.hadir === r.total ? 'done' : ''}" style="margin-top:10px"><i style="width:${r.total ? r.hadir / r.total * 100 : 0}%"></i></div></div>`).join('');
+    const ql = q.toLowerCase();
+    $('#ht').innerHTML = data.peserta.filter((x) => (!fk || x.kode_nomor === fk) && (!ql || (x.nama + ' ' + x.kontingen).toLowerCase().includes(ql))).slice(0, 600).map((x) => `<tr>
+      <td class="num">${esc(x.no_urut)}</td><td><b>${esc(x.nama)}</b></td><td>${esc(x.kontingen)}</td><td>${esc(x.kode_nomor)}</td><td>${esc(x.status)}</td>
+      <td>${x.hadir ? `<span class="badge b-ok">✓ ${fmtJam(x.hadir)} · ${esc(x.metode)}</span>` : '<span class="badge">Belum</span>'}</td>
+      <td style="white-space:nowrap">${isAdmin() ? (x.hadir ? `<button class="btn sm ghost" data-b="${x.id_peserta}">Batal</button>` : `<button class="btn sm ok" data-h="${x.id_peserta}">Hadir</button> ${x.status === 'aktif' ? `<button class="btn sm ghost" data-dns="${x.id_peserta}">DNS</button>` : ''}`) : ''}</td></tr>`).join('');
+  };
+  const load = (force) => swr('hadir', () => api('hadir.daftar'), (d) => { data = d; render(); }, { ttl: 10000, force });
+  $('#hq').oninput = (e) => { q = e.target.value; render(); };
+  $('#hk').onchange = (e) => { fk = e.target.value; render(); };
+  $('#unduh').onclick = () => unduhCSV('daftar_hadir.csv', [['no', 'nama', 'kontingen', 'nomor', 'status', 'hadir', 'metode']].concat(data.peserta.map((x) => [x.no_urut, x.nama, x.kontingen, x.kode_nomor, x.status, x.hadir, x.metode])));
+  mb.addEventListener('click', async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.h) { const id = b.dataset.h; const x = data.peserta.find((y) => y.id_peserta === id); x.hadir = new Date().toISOString(); x.metode = 'manual'; render(); // optimistic
+      api('hadir.catat', { id_peserta: id }).then(() => load(true)).catch((er) => { toast(er.message, 'err'); x.hadir = ''; render(); }); }
+    if (b.dataset.b) { await aksi(b, () => api('hadir.batal', { id_peserta: b.dataset.b })); load(true); }
+    if (b.dataset.dns) { if (await konfirmasi('Tandai DNS', 'Peserta tidak akan diikutkan saat generate bantalan.', 'Tandai DNS', 'danger')) { await aksi(b, () => api('peserta.status', { id_peserta: b.dataset.dns, status: 'DNS', alasan: 'Tidak hadir' }), 'Ditandai DNS'); load(true); } }
+  });
+  const sb = $('#scanB'); if (sb) sb.onclick = () => pemindaiQR(async (teks) => { const r = await api('hadir.catat', { token_qr: teks }); load(true); return r; });
+  const mj = $('#mejaB'); if (mj) mj.onclick = async () => {
+    const r = await api('hadir.kodeMeja');
+    const url = location.href.split('#')[0] + '#/checkin?meja=' + r.kode;
+    await muatScript('https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js');
+    const md = modal('QR Meja Registrasi', `<p class="muted" style="margin-top:0">Cetak dan tempel di meja registrasi. Peserta memindai lalu memilih namanya.</p><div id="qrm" style="display:flex;justify-content:center;padding:12px"></div><p class="small" style="word-break:break-all">${esc(url)}</p>`, [{ label: ic('print') + ' Cetak', cls: 'sec', onClick: () => { window.print(); return false; } }]);
+    new QRCode($('#qrm', md.el), { text: url, width: 240, height: 240 });
+  };
+  await load();
+  poll(() => load(true), 20000);
+}, { peran: ['admin', 'dos'] });
+
+/** Pemindai QR kamera: BarcodeDetector bawaan, cadangan jsQR. onScan(teks) → hasil {nama,...} */
+async function pemindaiQR(onScan) {
+  const m = modal('Pindai QR Peserta', `<div class="scan"><video id="vd" playsinline muted></video><div class="frame"></div></div><div id="hs" style="margin-top:12px;min-height:60px"></div>`, [], { noFocus: true });
+  let stream, aktif = true, terakhir = '', jeda = 0;
+  const v = $('#vd', m.el);
+  const tutup = () => { aktif = false; if (stream) stream.getTracks().forEach((t) => t.stop()); };
+  $('[data-x]', m.el).addEventListener('click', tutup);
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
+  catch (e) { $('#hs', m.el).innerHTML = '<p style="color:var(--danger)">Kamera tidak bisa diakses. Izinkan kamera atau gunakan centang manual.</p>'; return; }
+  v.srcObject = stream; await v.play();
+  let detector = null;
+  if ('BarcodeDetector' in window) { try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { } }
+  if (!detector) await muatScript('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js');
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  const loop = async () => {
+    if (!aktif || !document.body.contains(v)) return tutup();
+    let teks = null;
+    try {
+      if (detector) { const r = await detector.detect(v); if (r[0]) teks = r[0].rawValue; }
+      else if (v.videoWidth) { cv.width = v.videoWidth; cv.height = v.videoHeight; cx.drawImage(v, 0, 0); const img = cx.getImageData(0, 0, cv.width, cv.height); const c = jsQR(img.data, img.width, img.height); if (c) teks = c.data; }
+    } catch (e) { }
+    if (teks && (teks !== terakhir || Date.now() > jeda)) {
+      terakhir = teks; jeda = Date.now() + 3000; vib(40);
+      try {
+        const r = await onScan(teks);
+        $('#hs', m.el).innerHTML = `<div class="lead flash-ok"><span style="color:var(--ok)">${ic('checkc')}</span><div class="grow"><b>${esc(r.nama)}</b><div class="small muted">${esc(r.kontingen)} · ${esc(r.kode_nomor)}</div></div><span class="badge ${r.sudah ? 'b-warn' : 'b-ok'}">${r.sudah ? 'Sudah hadir ' + fmtJam(r.waktu) : 'Hadir ✓'}</span></div>`;
+      } catch (e) { $('#hs', m.el).innerHTML = `<p style="color:var(--danger);font-weight:600">${esc(e.message)}</p>`; }
+    }
+    requestAnimationFrame(() => setTimeout(loop, 120));
+  };
+  loop();
+}
+
+// ============================================================
+// STAND & PETUGAS (F-05, F-20 s.d. F-23)
+// ============================================================
+route('/admin/stand', async (p, app) => {
+  const mb = adminShell(app, 'stand', 'Stand & Petugas');
+  let arena = LS.get('st_arena', 'UTAMA'), stands = [], petugas = [];
+  const render = () => {
+    const ar = APP.boot.arena.find((a) => a.id_arena === arena) || {};
+    const sa = stands.filter((s) => s.arena === arena);
+    mb.innerHTML = `<div class="row between wrap" style="margin-bottom:16px"><div class="seg" id="seg">${APP.boot.arena.map((a) => `<button data-a="${a.id_arena}" class="${a.id_arena === arena ? 'on' : ''}">Arena ${esc(a.nama)}</button>`).join('')}</div>
+      ${isAdmin() ? `<div class="row"><label class="f" style="margin:0">Jumlah stand</label><input class="in" type="number" id="jml" value="${sa.filter((s) => s.status !== 'cadangan').length || ar.jumlah_stand || 0}" style="width:90px"><button class="btn sm" id="jmlB">Terapkan</button></div>` : ''}</div>
+    <div class="grid g2"><div class="card"><div class="card-h"><div><h3>Stand Bantalan</h3><p>Tandai rusak/cadangan & peruntukan nomor lomba (kosong = semua)</p></div>${isAdmin() ? `<button class="btn sm sec" id="pindahB">${ic('swap')} Pindah stand rusak</button>` : ''}</div>
+      <div class="tbl-wrap" style="max-height:60vh"><table class="tbl"><thead><tr><th>No</th><th>Status</th><th>Peruntukan (kode, pisah koma)</th></tr></thead><tbody>
+      ${sa.map((s) => `<tr><td class="num" style="font-size:18px">${s.no_stand}</td><td><select class="in" data-st="${esc(s.id_stand)}" ${isAdmin() ? '' : 'disabled'} style="width:130px">${['aktif', 'rusak', 'cadangan'].map((x) => `<option ${x === s.status ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
+        <td><input class="in" data-per="${esc(s.id_stand)}" value="${esc(s.kode_nomor_peruntukan || '')}" placeholder="semua" ${isAdmin() ? '' : 'disabled'}></td></tr>`).join('')}</tbody></table></div></div>
+    <div class="card"><div class="card-h"><div><h3>Petugas</h3><p>Scorer per stand, line judge 1 per N stand, judge entry per arena</p></div>${isAdmin() ? `<div class="row"><button class="btn sm sec" id="autoLJ">Bagi line judge</button><button class="btn sm" id="pAdd">${ic('plus')} Petugas</button></div>` : ''}</div>
+      <div class="tbl-wrap" style="max-height:60vh"><table class="tbl"><thead><tr><th>ID</th><th>Nama</th><th>Peran</th><th>Tugas (${esc(ar.nama || arena)})</th><th></th></tr></thead><tbody>
+      ${petugas.map((x) => `<tr style="${x.aktif ? '' : 'opacity:.5'}"><td><code>${esc(x.id_petugas)}</code></td><td><b>${esc(x.nama)}</b></td><td><span class="badge b-info">${esc(LABEL_PERAN[x.peran])}</span></td>
+        <td>${x.tugas.filter((t) => t.arena === arena).map((t) => `<span class="badge" style="margin:2px">Stand ${t.stand_awal}–${t.stand_akhir}${t.babak ? ' · ' + esc(t.babak) : ''} ${isAdmin() ? `<a href="javascript:void(0)" data-th="${t.id}" style="color:var(--danger);text-decoration:none">×</a>` : ''}</span>`).join('') || '<span class="muted small">—</span>'}</td>
+        <td style="white-space:nowrap">${isAdmin() ? `<button class="btn sm ghost" data-tg="${esc(x.id_petugas)}">+ Tugas</button><button class="btn sm ghost" data-pe="${esc(x.id_petugas)}">${ic('edit')}</button><button class="btn sm ghost" data-pin="${esc(x.id_petugas)}" title="Reset PIN">${ic('key')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+      <button class="btn sm sec" style="margin-top:12px" id="cetakP">${ic('print')} Ekspor daftar petugas (CSV)</button></div></div>`;
+  };
+  const load = async (force) => {
+    await Promise.all([
+      swr('stand', () => apiB('stand.daftar', {}), (d) => { stands = d; }, { ttl: 15000, force }),
+      swr('petugas', () => apiB('petugas.daftar', {}), (d) => { petugas = d; }, { ttl: 15000, force })
+    ]);
+    render();
+  };
+  const tampilPin = (r) => modal('PIN petugas', `<p>Bagikan PIN ini kepada <b>${esc(r.id_petugas)}</b>. PIN hanya tampil sekali.</p><div class="num" style="font-size:56px;text-align:center;letter-spacing:.2em">${esc(r.pin)}</div>`, [{ label: 'Sudah dicatat', cls: 'ok' }], { sticky: true });
+  const formPetugas = (x) => modal(x ? 'Ubah petugas' : 'Tambah petugas', `<div class="stack"><div><label class="f">ID Petugas (untuk login)</label><input class="in" id="fI" value="${esc(x ? x.id_petugas : '')}" ${x ? 'disabled' : ''} placeholder="mis. scorer12"></div>
+    <div><label class="f">Nama</label><input class="in" id="fN" value="${esc(x ? x.nama : '')}"></div>
+    <div><label class="f">Peran</label><select class="in" id="fP">${Object.keys(LABEL_PERAN).map((k) => `<option value="${k}" ${x && x.peran === k ? 'selected' : ''}>${LABEL_PERAN[k]}</option>`).join('')}</select></div>
+    <div><label class="f">No. HP</label><input class="in" id="fH" value="${esc(x ? x.no_hp : '')}"></div>${x ? `<label class="chk"><input type="checkbox" id="fA" ${x.aktif ? 'checked' : ''}> Aktif</label>` : ''}</div>`,
+  [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan', onClick: async (el) => {
+    const r = await api('petugas.simpan', { id_petugas: $('#fI', el).value, nama: $('#fN', el).value, peran: $('#fP', el).value, no_hp: $('#fH', el).value, aktif: x ? $('#fA', el).checked : true });
+    swrDrop('petugas'); await load(true); if (r.pin) tampilPin(r); else toast('Tersimpan', 'ok');
+  } }]);
+  mb.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-a]'); if (t && t.closest('#seg')) { arena = t.dataset.a; LS.set('st_arena', arena); return render(); }
+    const b = e.target.closest('button,a'); if (!b) return;
+    if (b.id === 'jmlB') { stands = await aksi(b, () => api('stand.buat', { arena, jumlah: Number($('#jml').value) }), 'Jumlah stand diperbarui'); swrDrop('stand'); await muatBoot(true); return load(true); }
+    if (b.id === 'pAdd') return formPetugas(null);
+    if (b.id === 'autoLJ') {
+      const n = await tanya('Bagi line judge otomatis', 'Jumlah stand per line judge', { nilai: APP.boot.pengaturan.JML_STAND_PER_LINE_JUDGE || 5, ok: 'Bagi', info: 'Pembagian lama line judge di arena ini akan diganti. Tetap bisa diedit manual.' });
+      if (!n) return;
+      const r = await aksi(b, () => api('tugas.autoLine', { arena, per: Number(n) }), 'Line judge dibagi');
+      if (r.stand_tanpa_pengawas) toast(r.stand_tanpa_pengawas + ' stand belum punya line judge (petugas kurang).', 'err', 6000);
+      swrDrop('petugas'); return load(true);
+    }
+    if (b.id === 'pindahB') {
+      modal('Pindah stand rusak', `<p class="muted" style="margin-top:0">Seluruh isi stand (pegiat + skor) dipindah ke stand cadangan. Stand asal ditandai rusak, berita acara insiden dibuat otomatis.</p>
+        <div class="row"><div class="grow"><label class="f">Dari stand</label><input class="in" type="number" id="pdD"></div><div class="grow"><label class="f">Ke stand</label><input class="in" type="number" id="pdK"></div></div><label class="f" style="margin-top:10px">Alasan</label><input class="in" id="pdA">`,
+      [{ label: 'Batal', cls: 'sec' }, { label: 'Pindahkan', cls: 'danger', onClick: async (el) => { const r = await api('bantalan.pindahStand', { arena, dari: $('#pdD', el).value, ke: $('#pdK', el).value, alasan: $('#pdA', el).value }); toast(r.dipindah + ' slot dipindah', 'ok'); swrDrop('stand'); load(true); } }]);
+      return;
+    }
+    if (b.id === 'cetakP') return unduhCSV('petugas.csv', [['id', 'nama', 'peran', 'arena', 'stand_awal', 'stand_akhir', 'babak']].concat(...petugas.map((x) => x.tugas.length ? x.tugas.map((t) => [x.id_petugas, x.nama, LABEL_PERAN[x.peran], t.arena, t.stand_awal, t.stand_akhir, t.babak]) : [[x.id_petugas, x.nama, LABEL_PERAN[x.peran], '', '', '', '']])));
+    if (b.dataset.pe) return formPetugas(petugas.find((x) => x.id_petugas === b.dataset.pe));
+    if (b.dataset.pin) { if (await konfirmasi('Reset PIN', 'Buat PIN baru untuk ' + b.dataset.pin + '? Sesi lamanya akan berakhir.', 'Reset PIN')) tampilPin(await aksi(b, () => api('petugas.resetPin', { id_petugas: b.dataset.pin }))); return; }
+    if (b.dataset.th) { await aksi(null, () => api('tugas.hapus', { id: b.dataset.th })); swrDrop('petugas'); return load(true); }
+    if (b.dataset.tg) {
+      modal('Tugas ' + b.dataset.tg, `<div class="stack"><div class="row"><div class="grow"><label class="f">Stand awal</label><input class="in" type="number" id="tA" value="1"></div><div class="grow"><label class="f">Stand akhir</label><input class="in" type="number" id="tB" value="1"></div></div>
+        <div><label class="f">Babak (kosong = semua babak)</label><select class="in" id="tC"><option value="">Semua babak</option>${['KUAL', 'R32', 'R30', 'R10', 'E16', 'E8', 'E4', 'BRZ', 'FIN'].map((x) => `<option>${x}</option>`).join('')}</select></div>
+        <p class="muted small">Arena: ${esc(arena)}. Scorer hanya bisa input skor untuk stand dalam rentang ini.</p></div>`,
+      [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan', onClick: async (el) => { await api('tugas.simpan', { id_petugas: b.dataset.tg, arena, stand_awal: $('#tA', el).value, stand_akhir: $('#tB', el).value, babak: $('#tC', el).value }); swrDrop('petugas'); load(true); } }]);
+    }
+  });
+  mb.addEventListener('change', async (e) => {
+    const s = e.target;
+    if (s.dataset.st) { await aksi(null, () => api('stand.simpan', { id_stand: s.dataset.st, status: s.value }), 'Status stand disimpan'); swrDrop('stand'); }
+    if (s.dataset.per !== undefined) { await aksi(null, () => api('stand.simpan', { id_stand: s.dataset.per, kode_nomor_peruntukan: s.value.trim() }), 'Peruntukan disimpan'); swrDrop('stand'); }
+  });
+  await load();
+}, { peran: ['admin', 'dos'] });
+
+// ============================================================
+// GENERATE BANTALAN (F-10 s.d. F-19)
+// ============================================================
+route('/admin/bantalan', async (p, app) => {
+  const mb = adminShell(app, 'bantalan', 'Generate Nomor Bantalan');
+  let kode = qparam('kode') || LS.get('bt_kode', APP.boot.nomor[0].kode);
+  let babak = qparam('babak') || LS.get('bt_babak_' + kode, 'KUAL');
+  let data = null, sel = null;
+  const gabung = () => LS.get('bt_gabung', []);
+  const render = () => {
+    const n = NOMOR(kode), f = FORMATS(kode).find((x) => x.babak === babak) || {};
+    const kodes = babak === 'KUAL' ? [kode].concat(gabung().filter((k) => k !== kode && NOMOR(k).arena === n.arena)) : [kode];
+    const st = data ? data.status : [];
+    const draft = st.some((s) => s.status === 'draft'), terbit = st.length && st.every((s) => s.status === 'berjalan' || s.status === 'dikunci');
+    const bentrok = data ? data.stands.filter((s) => s.validasi === 'BENTROK') : [];
+    mb.innerHTML = `<div class="grid" style="grid-template-columns:320px 1fr;align-items:start" id="bgrid">
+      <div class="card stack"><h3>${ic('gear')} Pengaturan</h3>
+        <div><label class="f">Nomor lomba</label>${pilihNomor('bK', kode)}</div>
+        <div><label class="f">Babak</label>${pilihBabak('bB', kode, babak)}</div>
+        ${babak === 'KUAL' ? `<div><label class="f">Generate bersama (arena sama)</label><div class="stack" style="max-height:160px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px">${APP.boot.nomor.filter((x) => x.arena === n.arena && x.kode !== kode).map((x) => `<label class="chk"><input type="checkbox" data-gb="${esc(x.kode)}" ${gabung().includes(x.kode) ? 'checked' : ''}> ${esc(x.kode)}</label>`).join('')}</div></div>
+        <div><label class="f">Putra & putri</label><div class="seg" id="mode"><button data-m="bersamaan" class="${LS.get('bt_mode', APP.boot.pengaturan.MODE_MAIN || 'bersamaan') === 'bersamaan' ? 'on' : ''}">Bersamaan</button><button data-m="bergantian" class="${LS.get('bt_mode', APP.boot.pengaturan.MODE_MAIN) === 'bergantian' ? 'on' : ''}">Bergantian</button></div>
+          <p class="muted small" style="margin:6px 0 0">Bersamaan: stand dimulai dari putri, tidak pernah dicampur.</p></div>
+        ${n.gender === 'C' ? `<label class="chk"><input type="checkbox" id="bCamp" ${String(n.gender_campur) === 'true' ? 'checked' : ''}> Campur gender dalam 1 stand</label>` : ''}
+        <label class="chk"><input type="checkbox" id="bHadir"> Hanya peserta yang sudah hadir</label>` : ''}
+        <div><label class="f">Nomor stand awal</label><input class="in" type="number" id="bS" value="${LS.get('bt_sa_' + kode, 1)}" min="1"></div>
+        <div class="badge b-info" style="white-space:normal;padding:8px 10px">Skema ${esc(f.skema || '-')} · ${esc(f.jml_seri)} seri × ${esc(f.jml_panah)} panah${data && data.stands.length ? ` · ${data.stands.length} bantalan · ${new Set(data.stands.map((s) => s.gelombang)).size} gelombang` : ''}</div>
+        ${isAdmin() ? `<button class="btn navy block" id="gen">${ic('shuffle')} Generate</button>` : ''}
+        <p class="muted small" style="margin:0">${babak === 'KUAL' ? 'Sistem mencoba puluhan putaran acak dan memilih sebaran dengan bentrok kontingen/klub paling sedikit.' : 'Babak lanjutan disusun dari hasil babak sebelumnya yang sudah dikunci (tie penentu harus selesai).'}</p></div>
+      <div><div class="card" style="margin-bottom:14px"><div class="row between wrap"><div class="row wrap">${st.map((s) => `<span class="badge b-navy">${esc(s.kode)}</span>${badgeStatus(s.status)}<span class="muted small">versi ${esc(s.versi || 0)}</span>`).join(' ')}
+          ${bentrok.length ? `<span class="badge b-tie">${bentrok.length} bantalan bentrok kontingen</span>` : ''}</div>
+          <div class="row">${isAdmin() && draft ? `<button class="btn" id="pub" ${bentrok.length ? 'disabled title="Validasi semua bentrok terlebih dahulu"' : ''}>${ic('send')} Publikasikan</button>` : ''}${terbit ? '<span class="badge b-ok">Terpublikasi</span>' : ''}</div></div>
+          ${bentrok.length && isAdmin() ? '<p class="small" style="color:#854D0E;margin:8px 0 0">Validasi semua bentrok terlebih dahulu: setujui dengan catatan, tukar pegiat (seret atau ketuk 2 slot), atau generate ulang.</p>' : ''}
+          ${isAdmin() ? '<p class="muted small" style="margin:6px 0 0">Tukar posisi: seret kartu pegiat ke slot lain, atau ketuk satu slot lalu ketuk slot tujuan.</p>' : ''}</div>
+        <div id="sg">${data ? standGrid(data) : '<div class="skel" style="height:300px"></div>'}</div></div></div>`;
+    if (window.innerWidth < 960) $('#bgrid').style.gridTemplateColumns = '1fr';
+    $('#bK').onchange = (e) => { kode = e.target.value; LS.set('bt_kode', kode); babak = LS.get('bt_babak_' + kode, 'KUAL'); data = null; render(); load(); };
+    $('#bB').onchange = (e) => { babak = e.target.value; LS.set('bt_babak_' + kode, babak); data = null; render(); load(); };
+    $$('[data-gb]').forEach((c) => c.onchange = () => { const g = new Set(gabung()); c.checked ? g.add(c.dataset.gb) : g.delete(c.dataset.gb); LS.set('bt_gabung', Array.from(g)); data = null; render(); load(); });
+    const md = $('#mode'); if (md) md.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; LS.set('bt_mode', b.dataset.m); $$('#mode button').forEach((x) => x.classList.toggle('on', x === b)); };
+    const g = $('#gen'); if (g) g.onclick = async () => {
+      LS.set('bt_sa_' + kode, $('#bS').value);
+      const paksa = terbit ? await konfirmasi('Generate ulang', 'Penempatan sudah dipublikasikan. Generate ulang akan menggantinya (hanya bila belum ada skor).', 'Generate ulang', 'danger') : true;
+      if (!paksa) return;
+      const r = await aksi(g, () => api('bantalan.generate', { kode: kodes, babak, mode: LS.get('bt_mode', APP.boot.pengaturan.MODE_MAIN || 'bersamaan'), stand_awal: Number($('#bS').value), campur: $('#bCamp') ? $('#bCamp').checked : undefined, hanya_hadir: $('#bHadir') ? $('#bHadir').checked : false, paksa: terbit }));
+      data = r.lihat; await muatBoot(true); render();
+      toast(`${r.jml_stand} bantalan, ${r.jml_gelombang} gelombang${r.bentrok.length ? ', ' + r.bentrok.filter((b) => b.kontingen).length + ' bentrok kontingen' : ', tanpa bentrok kontingen'}`, r.bentrok.some((b) => b.kontingen) ? '' : 'ok', 5000);
+    };
+    const pb = $('#pub'); if (pb) pb.onclick = async () => { await aksi(pb, () => api('bantalan.publikasi', { kode: kodes, babak }), 'Penempatan dipublikasikan'); await muatBoot(true); load(true); };
+    pasangDnD();
+  };
+  function standGrid(d) {
+    if (!d.stands.length) return `<div class="card empty">${ic('target')}<p>Belum ada penempatan. Atur lalu klik Generate.</p></div>`;
+    const f = FORMATS(kode).find((x) => x.babak === babak) || {};
+    const ukuran = { AB: 2, ABC: 3, ABCD: 4 }[f.skema] || 3;
+    let gel = null, html = '';
+    d.stands.forEach((s) => {
+      if (s.gelombang !== gel) { if (gel !== null) html += '</div>'; gel = s.gelombang; html += `<h3 style="margin:16px 0 10px">Gelombang ${esc(gel)}</h3><div class="sgrid">`; }
+      const slots = [];
+      for (let i = 0; i < ukuran; i++) {
+        const pos = 'ABCD'[i], x = s.slot.find((y) => y.posisi === pos);
+        slots.push(x ? `<div class="slot" draggable="${isAdmin()}" data-slot="${s.no_stand}|${pos}|${esc(s.gelombang)}"><span class="pos pos-${pos}">${pos}</span><div style="min-width:0"><div class="nm truncate">${esc(x.nama)}${x.status && x.status !== 'aktif' ? ` <span class="badge b-err">${esc(x.status)}</span>` : ''}</div><div class="muted small truncate">${esc(x.kontingen)}${x.klub ? ' · ' + esc(x.klub) : ''}</div></div></div>`
+          : `<div class="slot kosong" data-slot="${s.no_stand}|${pos}|${esc(s.gelombang)}"><span class="pos pos-${pos}" style="opacity:.35">${pos}</span>Slot kosong</div>`);
+      }
+      const bt = s.validasi === 'BENTROK';
+      html += `<div class="stand ${bt ? 'bentrok' : ''}"><div class="stand-h"><span class="num" style="font-size:20px">Stand ${String(s.no_stand).padStart(2, '0')}</span>
+        ${bt ? (isAdmin() ? `<button class="btn sm" style="background:var(--warn);color:var(--text)" data-ok="${s.no_stand}|${esc(s.gelombang)}">Setujui bentrok</button>` : '<span class="badge b-tie">Bentrok</span>') : s.bentrok_kontingen ? `<span class="badge b-warn" title="${esc(s.validasi)}">Disetujui</span>` : s.bentrok_klub ? '<span class="badge b-info">Klub sama</span>' : '<span class="badge b-ok">Valid</span>'}</div>${slots.join('')}
+        ${s.id_match ? `<div class="small muted" style="padding:6px 12px;border-top:1px solid var(--line)">${esc(s.id_match)}</div>` : ''}</div>`;
+    });
+    return html + '</div>' + (d.matches.filter((m) => m.status === 'bye').length ? `<p class="muted small" style="margin-top:12px">Bye: ${d.matches.filter((m) => m.status === 'bye').map((m) => 'match ' + m.no_match).join(', ')}</p>` : '');
+  }
+  async function tukar(a, b) {
+    if (a === b) return;
+    const [na, pa, ga] = a.split('|'), [nb, pb, gb] = b.split('|');
+    const terbit = data.status.some((s) => s.status === 'berjalan');
+    let alasan = '';
+    if (terbit) { alasan = await tanya('Tukar setelah publikasi', 'Alasan perubahan (masuk berita acara)'); if (!alasan) return; }
+    data = await aksi(null, () => api('bantalan.tukar', { kode, babak, a: { no_stand: na, posisi: pa, gelombang: ga }, b: { no_stand: nb, posisi: pb, gelombang: gb }, alasan }), 'Ditukar');
+    sel = null; render();
+  }
+  function pasangDnD() {
+    if (!isAdmin()) return;
+    const sg = $('#sg');
+    sg.addEventListener('dragstart', (e) => { const s = e.target.closest('.slot'); if (s) e.dataTransfer.setData('text/plain', s.dataset.slot); });
+    sg.addEventListener('dragover', (e) => { const s = e.target.closest('.slot'); if (s) { e.preventDefault(); s.classList.add('drop'); } });
+    sg.addEventListener('dragleave', (e) => { const s = e.target.closest('.slot'); if (s) s.classList.remove('drop'); });
+    sg.addEventListener('drop', (e) => { const s = e.target.closest('.slot'); if (!s) return; e.preventDefault(); s.classList.remove('drop'); tukar(e.dataTransfer.getData('text/plain'), s.dataset.slot).catch(() => { }); });
+    sg.addEventListener('click', async (e) => {
+      const ok = e.target.closest('[data-ok]');
+      if (ok) { const [no, gel] = ok.dataset.ok.split('|'); const cat = await tanya('Setujui bentrok stand ' + no, 'Catatan validasi', { info: 'Persetujuan tercatat di Audit Log (F-10).' }); if (!cat) return; await aksi(ok, () => api('bantalan.setujuiBentrok', { kode, babak, no_stand: no, gelombang: gel, catatan: cat }), 'Disetujui'); return load(true); }
+      const s = e.target.closest('.slot'); if (!s) return;
+      if (!sel) { sel = s.dataset.slot; s.classList.add('sel'); }
+      else { const a = sel; sel = null; $$('.slot.sel').forEach((x) => x.classList.remove('sel')); tukar(a, s.dataset.slot).catch(() => { }); }
+    });
+  }
+  const load = async (force) => {
+    const n = NOMOR(kode);
+    const kodes = babak === 'KUAL' ? [kode].concat(gabung().filter((k) => k !== kode && NOMOR(k).arena === n.arena)) : [kode];
+    await swr('bt_' + kodes.join(',') + '_' + babak, () => api('bantalan.lihat', { kode: kodes, babak }), (d) => { data = d; render(); }, { ttl: 5000, force });
+  };
+  render();
+  await load();
+}, { peran: PERAN_PANEL });
+
+// ============================================================
+// BABAK & SKOR — tabel skor, koreksi wajib alasan (F-60 s.d. F-63)
+// ============================================================
+route('/admin/skor', async (p, app) => {
+  const mb = adminShell(app, 'skor', 'Babak & Skor', ['admin', 'judge'].includes(APP.user.peran) ? `<a class="btn sm" href="#/scorer">${ic('send')} Input skor</a>` : '');
+  let kode = qparam('kode') || LS.get('sk_kode', APP.boot.nomor[0].kode), babak = qparam('babak') || '', data = null, q = '';
+  if (!babak) { const f = FORMATS(kode); babak = (f.filter((x) => ['berjalan', 'dikunci'].includes(STATUS(kode, x.babak))).pop() || f[0] || {}).babak; }
+  const render = () => {
+    mb.innerHTML = `<div class="card" style="margin-bottom:16px"><div class="row wrap" style="gap:12px"><div style="min-width:240px">${pilihNomor('sK', kode)}</div><div style="min-width:220px">${pilihBabak('sB', kode, babak)}</div>
+      <input class="in" id="sq" placeholder="Cari nama / stand" style="max-width:220px" value="${esc(q)}"><span class="sp" style="flex:1"></span>
+      ${data ? badgeStatus(data.status) : ''}${isAdmin() && data && data.status === 'dikunci' ? `<button class="btn sm danger" id="buka">${ic('unlock')} Buka kembali</button>` : ''}
+      ${data ? `<button class="btn sm sec" id="exp">${ic('dl')} CSV</button>` : ''}</div></div>
+      ${data && data.janggal.length ? `<div class="card" style="margin-bottom:16px;border-color:var(--warn)"><h3 style="margin-bottom:8px">${ic('alert')} Penanda skor janggal (${data.janggal.length})</h3><div class="row wrap">${data.janggal.slice(0, 40).map((j) => `<span class="badge b-warn">Stand ${j.no_stand} · ${esc(j.nama)} · ${esc(j.jenis)} seri ${j.seri}</span>`).join('')}</div></div>` : ''}
+      <div class="card pad0"><div class="tbl-wrap"><table class="tbl" id="st"><thead><tr><th>Stand</th><th>Pegiat</th>${data ? Array.from({ length: Number(data.format.jml_seri) }, (_, i) => `<th style="text-align:center">S${i + 1}</th>`).join('') : ''}<th style="text-align:right">Total</th></tr></thead>
+      <tbody>${data ? data.rows.filter((r) => !q || (r.nama + ' ' + r.no_stand).toLowerCase().includes(q.toLowerCase())).map((r) => `<tr><td><span class="pos pos-${r.posisi}" style="width:auto;padding:0 8px">${r.no_stand}${r.posisi}</span></td>
+        <td><b>${esc(r.nama)}</b><div class="muted small">${esc(r.kontingen)}${r.status !== 'aktif' ? ' · <b style="color:var(--danger)">' + esc(r.status) + '</b>' : ''}</div></td>
+        ${r.seri.map((s, i) => `<td style="text-align:center;cursor:pointer" data-cell="${esc(r.id_peserta)}|${i + 1}">${s ? `<b class="num" style="font-size:20px;${s.koreksi.length ? 'color:var(--orange)' : ''}">${s.total}</b><div class="small muted" style="font-size:10px">${esc(s.panah.join(' '))}</div>${s.koreksi.length ? '<span class="badge b-or" style="font-size:9px">dikoreksi</span>' : ''}` : '<span class="muted">·</span>'}</td>`).join('')}
+        <td style="text-align:right" class="num"><b style="font-size:22px">${r.seri.reduce((a, s) => a + (s ? s.total : 0), 0)}</b></td></tr>`).join('') : '<tr><td colspan="9"><div class="skel" style="height:200px"></div></td></tr>'}</tbody></table></div></div>`;
+    $('#sK').onchange = (e) => { kode = e.target.value; LS.set('sk_kode', kode); const f = FORMATS(kode); babak = (f.filter((x) => ['berjalan', 'dikunci'].includes(STATUS(kode, x.babak))).pop() || f[0] || {}).babak; data = null; render(); load(); };
+    $('#sB').onchange = (e) => { babak = e.target.value; data = null; render(); load(); };
+    $('#sq').oninput = (e) => { q = e.target.value; const pos = e.target.selectionStart; render(); const s = $('#sq'); s.focus(); s.setSelectionRange(pos, pos); };
+    const bk = $('#buka'); if (bk) bk.onclick = async () => { const a = await tanya('Buka kembali babak', 'Alasan (berita acara dibuat otomatis)'); if (!a) return; await aksi(bk, () => api('babak.status', { kode, babak, status: 'berjalan', alasan: a }), 'Babak dibuka kembali'); await muatBoot(true); load(true); };
+    const ex = $('#exp'); if (ex) ex.onclick = () => unduhCSV(`skor_${kode}_${babak}.csv`, [['stand', 'posisi', 'nama', 'kontingen'].concat(data.rows[0] ? data.rows[0].seri.map((_, i) => 'seri' + (i + 1)) : []).concat(['total'])].concat(data.rows.map((r) => [r.no_stand, r.posisi, r.nama, r.kontingen].concat(r.seri.map((s) => s ? s.panah.join(' ') + ' = ' + s.total : '')).concat([r.seri.reduce((a, s) => a + (s ? s.total : 0), 0)]))));
+  };
+  mb.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-cell]'); if (!c || !data) return;
+    const [pid, seri] = c.dataset.cell.split('|');
+    const r = data.rows.find((x) => x.id_peserta === pid), s = r.seri[Number(seri) - 1];
+    const bisa = ['admin', 'judge'].includes(APP.user.peran) && data.status === 'berjalan';
+    if (!s) { if (bisa) toast('Seri belum diinput. Gunakan menu Input Skor untuk stand ' + r.no_stand + '.'); return; }
+    const kp = APP.boot.keypad[data.nomor.target_face] || ['6', '5', '4', '3', '2', '1', 'M'];
+    modal(`${r.nama} · Seri ${seri}`, `<p class="muted" style="margin-top:0">Stand ${r.no_stand}${r.posisi} · diinput ${esc(s.oleh)} (${esc(s.sumber)}) ${fmtTgl(s.waktu)}</p>
+      <label class="f">Nilai panah (pisahkan spasi; keypad: ${kp.join(' ')})</label><input class="in num" id="kv" style="font-size:24px;height:52px" value="${esc(s.panah.join(' '))}" ${bisa ? '' : 'disabled'}>
+      ${bisa ? '<label class="f" style="margin-top:12px">Alasan koreksi (wajib)</label><input class="in" id="ka">' : ''}
+      ${s.koreksi.length ? `<h4 style="margin:16px 0 6px">Riwayat perubahan</h4>${s.koreksi.map((k) => `<div class="small" style="padding:6px 0;border-top:1px solid var(--line)"><b>${esc(k.lama)}</b> → <b style="color:var(--orange)">${esc(k.baru)}</b> · ${esc(k.oleh)} · ${fmtTgl(k.waktu)}<div class="muted">${esc(k.alasan)}</div></div>`).join('')}` : ''}
+      ${!bisa && data.status === 'dikunci' ? '<p class="small" style="color:var(--danger)">Babak dikunci. Admin harus membuka kembali untuk koreksi.</p>' : ''}`,
+    bisa ? [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan koreksi', onClick: async (el) => {
+      const panah = $('#kv', el).value.trim().toUpperCase().split(/[\s,]+/).filter(Boolean);
+      await api('skor.koreksi', { id: s.id, panah, alasan: $('#ka', el).value }); toast('Koreksi tersimpan & tercatat di audit log', 'ok'); load(true);
+    } }] : []);
+  });
+  const load = (force) => swr('sk_' + kode + '_' + babak, () => api('skor.tabel', { kode, babak }), (d) => { data = d; render(); }, { ttl: 8000, force });
+  render();
+  await load();
+  poll(() => load(true), 20000);
+}, { peran: PERAN_PANEL });
+
+// ============================================================
+// PANEL DOS (F-76, F-83)
+// ============================================================
+route('/admin/dos', async (p, app) => {
+  let arena = LS.get('dos_arena', 'UTAMA'), kode = qparam('kode') || LS.get('dos_kode', ''), ring = null, rk = null;
+  const mb = adminShell(app, 'dos', 'Panel DOS');
+  const bolehKunci = ['admin', 'dos'].includes(APP.user.peran);
+  const render = () => {
+    if (!ring) { mb.innerHTML = '<div class="skel" style="height:400px"></div>'; return; }
+    const list = ring.nomor.filter((n) => n.arena === arena);
+    if (!kode || !list.find((n) => n.kode === kode)) kode = (list.find((n) => n.status === 'berjalan') || list[0] || {}).kode;
+    const n = list.find((x) => x.kode === kode) || {};
+    const ties = n.tie || [], mso = n.match_so || [];
+    const penentu = ties.filter((t) => t.penentu).length + mso.length;
+    const terkirim = (n.stands || []).filter((s) => s.seri_lengkap >= (n.seri_berjalan || 1)).length;
+    mb.innerHTML = `<div class="row between wrap" style="margin-bottom:16px;gap:12px"><div class="seg" id="seg">${APP.boot.arena.map((a) => `<button data-a="${a.id_arena}" class="${a.id_arena === arena ? 'on' : ''}">Arena ${esc(a.nama)}</button>`).join('')}</div>
+      <div class="grow" style="max-width:520px"><div class="row between small"><b>${esc(n.kode || '')} · ${esc(n.nama_babak || '')} · ${n.progres || 0}% seri terkirim</b><span style="color:var(--ok);font-weight:700">${terkirim} / ${(n.stands || []).length} Bantalan</span></div><div class="prog done" style="margin-top:6px"><i style="width:${n.progres || 0}%"></i></div></div>
+      ${n.status === 'berjalan' ? `<span class="badge b-ok">● Seri ${n.seri_berjalan || 0}/${n.jml_seri}</span>` : badgeStatus(n.status)}</div>
+    <div class="row wrap" style="margin-bottom:16px">${list.map((x) => `<button class="btn sm ${x.kode === kode ? 'navy' : 'sec'}" data-k="${esc(x.kode)}">${esc(x.kode)} ${x.tie.some((t) => t.penentu) || x.match_so.length ? '<span class="badge b-tie">TIE</span>' : x.status === 'berjalan' ? '<span style="color:var(--orange)">●</span>' : ''}</button>`).join('')}</div>
+    <div class="grid" style="grid-template-columns:minmax(0,1fr) 380px;align-items:start" id="dg">
+      <div class="stack"><div class="card"><div class="card-h"><div><h3>Matriks Bantalan</h3><p>Pengiriman skor per bantalan pada seri ${n.seri_berjalan || 1}</p></div></div>
+        <div class="row wrap" style="margin-bottom:12px"><span class="badge b-ok">● Lengkap</span><span class="badge b-warn">● Sebagian</span><span class="badge">● Belum kirim</span></div>
+        <div class="mat">${(n.stands || []).map((s) => { const cur = n.seri_berjalan || 1; const c = s.seri_lengkap >= cur ? '' : s.sebagian ? 'antre' : 'belum';
+          return `<div class="mcell ${c}" title="${esc(s.isi.join('\n'))}"><div class="row between"><span class="n num">${String(s.no_stand).padStart(2, '0')}</span><span>${c ? (c === 'antre' ? '⏳' : '–') : '✓'}</span></div><div class="s">${c === '' ? 'SERI ' + s.seri_lengkap : c === 'antre' ? 'SEBAGIAN' : 'BELUM'}${String(s.gelombang) !== '1' ? ' · G' + esc(s.gelombang) : ''}</div></div>`; }).join('') || '<p class="muted">Belum ada babak berjalan.</p>'}</div></div>
+        <div class="card pad0"><div class="card-h" style="padding:18px 20px 0"><div><h3>Klasemen Sementara — ${esc(n.kode || '')}</h3><p>Peringkat dengan garis batas lolos</p></div><a class="btn sm ghost" href="#/live/${encodeURIComponent(n.kode || '')}" target="_blank">Live publik →</a></div><div id="rkw"><div class="skel" style="height:200px;margin:16px"></div></div></div></div>
+      <div class="card"><div class="card-h"><h3>Antrean Tie & Shoot Off</h3><span class="badge b-tie">${penentu} penentu</span></div>
+        ${ties.map((t) => `<div class="tiecard"><div class="row between"><span class="badge b-navy">${t.penentu ? 'Penentu' : 'Bukan penentu'}</span><span class="small"><b>Skor sama: ${t.total}</b></span></div>
+          <div style="font-weight:700;margin:8px 0 2px">Peringkat ${t.peringkat} · ${t.pegiat.map((x) => esc(x.nama)).join(' vs ')}</div><div class="small">Bantalan ${t.pegiat.map((x) => x.no_stand).join(' & ')} · 1 panah penentu</div>
+          ${bolehKunci || APP.user.peran === 'judge' ? `<button class="btn navy block" style="margin-top:10px" data-so="${esc(t.grup)}">${ic('timer')} Input Shoot Off</button>` : ''}</div>`).join('')}
+        ${mso.map((m) => `<div class="tiecard"><div class="row between"><span class="badge b-navy">Aduan · Match ${m.no_match}</span><span class="small"><b>${m.skor_a} – ${m.skor_b}</b></span></div><div style="font-weight:700;margin:8px 0">${esc(m.nama_a)} vs ${esc(m.nama_b)}</div>
+          <button class="btn navy block" data-som="${esc(m.id_match)}">${ic('timer')} Input Shoot Off</button></div>`).join('')}
+        ${!ties.length && !mso.length ? '<div class="empty" style="padding:20px">Tidak ada tie.</div>' : ''}</div></div>
+    <div class="card" style="margin-top:16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">${penentu ? `<span style="color:var(--danger)" class="row">${ic('alert')} Selesaikan ${penentu} tie terlebih dahulu sebelum mengunci babak.</span>` : '<span class="muted">Periksa klasemen lalu kunci babak untuk menetapkan hasil.</span>'}
+      <span class="sp" style="flex:1"></span>${isAdmin() ? `<a class="btn sec" href="#/admin/bantalan?kode=${encodeURIComponent(n.kode || '')}">Generate babak berikutnya</a>` : ''}
+      ${bolehKunci && n.status === 'berjalan' ? `<button class="btn" id="kunci" ${penentu ? 'disabled' : ''}>${ic('lock')} Setujui & Kunci Babak</button>` : ''}</div>`;
+    if (window.innerWidth < 1100) $('#dg').style.gridTemplateColumns = '1fr';
+    renderRk(n);
+  };
+  const renderRk = (n) => {
+    const w = $('#rkw'); if (!w) return;
+    if (!rk || rk.kode !== n.kode) { w.innerHTML = '<div class="skel" style="height:200px;margin:16px"></div>'; return; }
+    if (rk.jenis === 'h2h') { w.innerHTML = `<div class="grid g2" style="padding:16px">${(rk.matches || []).map(matchHtml).join('')}</div>`; return; }
+    const lolos = rk.jml_lolos; let h = '';
+    (rk.rows || []).forEach((r, i) => {
+      if (lolos && i > 0 && rk.rows[i - 1].peringkat !== '' && rk.rows[i - 1].peringkat <= lolos && (r.peringkat === '' || r.peringkat > lolos)) h += `<div class="cutline" style="margin:8px 0"><span>Batas Lolos ${lolos} Besar</span></div>`;
+      h += `<div class="lead ${r.perlu_shoot_off ? 'tie' : ''} ${r.peringkat === '' ? 'out' : ''}"><div class="rk num ${r.peringkat === 1 ? 'r1' : r.peringkat === 2 ? 'r2' : r.peringkat === 3 ? 'r3' : ''}">${r.peringkat === '' ? '–' : r.peringkat}</div>
+        <div class="grow"><b>${esc(r.nama)}</b>${r.perlu_shoot_off ? ` <span class="small" style="color:#854D0E;font-weight:700">(TIE${r.penentu ? ' PENENTU' : ''})</span>` : ''}<div class="muted small">Bantalan ${r.no_stand} · ${esc(r.kontingen)} · X ${r.x == null ? '-' : r.x}${r.so && r.so.length ? ' · SO ' + r.so.map((s) => esc(s.nilai) + (s.jarak_ke_pusat_mm !== '' && s.jarak_ke_pusat_mm != null ? '/' + s.jarak_ke_pusat_mm + 'mm' : '')).join(', ') : ''}</div></div>
+        <span class="pos pos-${r.posisi}" style="width:auto;padding:0 8px;font-size:12px">${r.no_stand}${r.posisi}</span>${r.perlu_shoot_off ? '<span class="badge b-tie">SHOOT OFF</span>' : ''}<div class="tot num">${r.total}</div></div>`;
+    });
+    w.innerHTML = h || '<div class="empty">Belum ada skor.</div>';
+  };
+  const inputSO = (konteks, ref, pegiat, judul) => {
+    modal('Shoot Off — ' + judul, `<p class="muted" style="margin-top:0">Satu panah penentu (20 detik). Nilai lebih tinggi menang; bila sama, yang lebih dekat ke titik tengah (mm) atau pilih pemenang oleh juri. Zhamby: ulangi sampai ada pemenang.</p>
+      <div><label class="f">Panah ke-</label><input class="in" type="number" id="soN" value="${Math.max(1, ...pegiat.map((x) => (x.so || []).length + 1))}" style="width:90px"></div>
+      <table class="tbl" style="margin-top:10px"><thead><tr><th>Pegiat</th><th>Nilai</th><th>Jarak (mm)</th><th>Menang (juri)</th></tr></thead><tbody>
+      ${pegiat.map((x) => `<tr data-p="${esc(x.id_peserta)}"><td><b>${esc(x.nama)}</b><div class="muted small">${esc(x.kontingen || '')}</div></td><td><input class="in num" data-v style="width:80px;font-size:20px" placeholder="6/M/HIT"></td><td><input class="in" type="number" data-j style="width:90px"></td><td><input type="radio" name="menang" data-m></td></tr>`).join('')}</tbody></table>`,
+    [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan shoot off', onClick: async (el) => {
+      const pk = Number($('#soN', el).value) || 1;
+      const entries = $$('tr[data-p]', el).map((tr) => ({ id_peserta: tr.dataset.p, panah_ke: pk, nilai: $('[data-v]', tr).value.trim().toUpperCase(), jarak_ke_pusat_mm: $('[data-j]', tr).value, menang: $('[data-m]', tr).checked }));
+      if (entries.some((e) => e.nilai === '')) throw new Error('Isi nilai semua pegiat.');
+      await api('so.simpan', { kode, babak: ring.nomor.find((x) => x.kode === kode).babak, konteks, ref, entries });
+      toast('Shoot off tersimpan, peringkat diperbarui', 'ok'); load(true);
+    } }], { wide: true });
+  };
+  mb.addEventListener('click', async (e) => {
+    const a = e.target.closest('#seg [data-a]'); if (a) { arena = a.dataset.a; LS.set('dos_arena', arena); kode = ''; rk = null; render(); loadRk(); return; }
+    const k = e.target.closest('[data-k]'); if (k) { kode = k.dataset.k; LS.set('dos_kode', kode); rk = null; render(); loadRk(); return; }
+    const so = e.target.closest('[data-so]'); if (so) { const n = ring.nomor.find((x) => x.kode === kode); const t = n.tie.find((x) => x.grup === so.dataset.so); return inputSO('peringkat', t.grup, t.pegiat, 'Peringkat ' + t.peringkat); }
+    const som = e.target.closest('[data-som]'); if (som) { const n = ring.nomor.find((x) => x.kode === kode); const m = n.match_so.find((x) => x.id_match === som.dataset.som);
+      return inputSO('aduan', m.id_match, [{ id_peserta: m.peserta_a, nama: m.nama_a, kontingen: m.kontingen_a, so: m.so_a }, { id_peserta: m.peserta_b, nama: m.nama_b, kontingen: m.kontingen_b, so: m.so_b }], 'Match ' + m.no_match); }
+    if (e.target.closest('#kunci')) {
+      const n = ring.nomor.find((x) => x.kode === kode);
+      if (!(await konfirmasi('Setujui & kunci babak', `Kunci ${n.nama_babak} ${n.kode}? Setelah dikunci, skor hanya bisa dikoreksi bila Admin membuka kembali babak. Draft berita acara hasil babak dibuat otomatis.`, 'Kunci babak'))) return;
+      try { await aksi(e.target.closest('#kunci'), () => api('babak.status', { kode, babak: n.babak, status: 'dikunci' }), 'Babak dikunci'); }
+      catch (er) {
+        if (/paksa/.test(er.message) && isAdmin() && (await konfirmasi('Kunci paksa?', esc(er.message), 'Kunci paksa', 'danger'))) await aksi(null, () => api('babak.status', { kode, babak: n.babak, status: 'dikunci', paksa: true }), 'Babak dikunci');
+        else return;
+      }
+      await muatBoot(true); load(true);
+    }
+  });
+  const loadRk = async (force) => {
+    if (!kode) return;
+    await swr('dosrk_' + kode, () => api('dos.peringkat', { kode }), (d) => { rk = d; const n = ring && ring.nomor.find((x) => x.kode === kode); if (n) renderRk(n); }, { ttl: 6000, force });
+  };
+  const load = async (force) => {
+    await swr('dos', () => api('dos.ringkasan'), (d) => { ring = d; render(); }, { ttl: 6000, force });
+    await loadRk(force);
+  };
+  render();
+  await load();
+  poll(() => load(true), 12000);
+}, { peran: PERAN_PANEL });
+
+// ============================================================
+// AUDIT LOG
+// ============================================================
+route('/admin/audit', async (p, app) => {
+  const mb = adminShell(app, 'audit', 'Audit Log');
+  let q = '', data = [];
+  mb.innerHTML = `<div class="card pad0"><div class="row" style="padding:14px 16px"><input class="in" id="aq" placeholder="Cari aksi, petugas, id, alasan…"></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Waktu</th><th>Petugas</th><th>Aksi</th><th>Tabel / ID</th><th>Lama</th><th>Baru</th><th>Alasan</th></tr></thead><tbody id="at"></tbody></table></div></div>`;
+  const render = () => {
+    const ql = q.toLowerCase();
+    $('#at').innerHTML = data.filter((a) => !ql || JSON.stringify(a).toLowerCase().includes(ql)).map((a) => `<tr><td class="small" style="white-space:nowrap">${fmtTgl(a.waktu)}</td><td><code>${esc(a.id_petugas)}</code></td><td><span class="badge b-info">${esc(a.aksi)}</span></td>
+      <td class="small">${esc(a.tabel)}<div class="muted">${esc(a.id_baris)}</div></td><td class="small" style="max-width:200px;word-break:break-all">${esc(String(a.nilai_lama).slice(0, 160))}</td><td class="small" style="max-width:240px;word-break:break-all">${esc(String(a.nilai_baru).slice(0, 200))}</td><td class="small">${esc(a.alasan)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Belum ada log.</td></tr>';
+  };
+  $('#aq').oninput = (e) => { q = e.target.value; render(); };
+  await swr('audit', () => api('audit.daftar', { limit: 500 }), (d) => { data = d; render(); }, { ttl: 10000 });
+}, { peran: PERAN_PANEL });
+
+// ============================================================
+// PENGATURAN (Kelas C di Sheet, rahasia via Script Properties)
+// ============================================================
+route('/admin/pengaturan', async (p, app) => {
+  const mb = adminShell(app, 'pengaturan', 'Pengaturan');
+  const pg = APP.boot.pengaturan;
+  const F = [['NAMA_EVENT', 'Nama event'], ['MODE_MAIN', 'Mode main putra/putri (bersamaan/bergantian)'], ['JML_STAND_PER_LINE_JUDGE', 'Stand per line judge (default 5)'], ['INTERVAL_LIVE_DETIK', 'Interval live score publik (detik)'], ['ROTASI_LAYAR_DETIK', 'Rotasi layar besar (detik)'], ['TIMER_SERI_TAMPIL', 'Tampilkan timer seri (ya/tidak)']];
+  mb.innerHTML = `<div class="grid g2"><div class="card"><div class="card-h"><h3>Pengaturan Umum</h3></div><div class="stack">${F.map(([k, l]) => `<div><label class="f">${l}</label><input class="in" data-pg="${k}" value="${esc(pg[k] || '')}"></div>`).join('')}
+      <button class="btn" id="pgS">Simpan pengaturan</button></div></div>
+    <div class="stack"><div class="card"><div class="card-h"><div><h3>${ic('key')} Kunci API & Token</h3><p>Disimpan di Script Properties, tidak pernah dikirim utuh ke browser</p></div></div><div id="rh"><div class="skel" style="height:120px"></div></div></div>
+      <div class="card"><h3>Sistem</h3><p class="muted small">Versi aplikasi ${APP.v}. Server: <code style="word-break:break-all">${esc(FP_CONFIG.GAS_URL)}</code></p>
+        <div class="row wrap"><button class="btn sec" id="cr">${ic('refresh')} Segarkan cache server</button><button class="btn sec" id="cl">Bersihkan cache perangkat</button></div></div></div></div>`;
+  $('#pgS').onclick = (e) => aksi(e.target, async () => { const d = {}; $$('[data-pg]').forEach((x) => d[x.dataset.pg] = x.value.trim()); await api('master.pengaturan', d); await muatBoot(true); }, 'Pengaturan disimpan');
+  $('#cr').onclick = (e) => aksi(e.target, () => api('cache.reset'), 'Cache server disegarkan');
+  $('#cl').onclick = () => { Object.keys(localStorage).filter((k) => k.indexOf('fp_c_') === 0).forEach((k) => localStorage.removeItem(k)); Object.keys(MEM).forEach((k) => delete MEM[k]); toast('Cache perangkat dibersihkan', 'ok'); };
+  const rr = (list) => {
+    $('#rh').innerHTML = list.map((r) => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div class="row between"><b class="small">${esc(r.label)}</b>${r.ada ? `<span class="badge b-ok">${esc(r.samaran)}</span>` : '<span class="badge">Belum diisi</span>'}</div>
+      <div class="row" style="margin-top:6px"><input class="in" type="password" data-rh="${r.kunci}" placeholder="Isi baru (kosong = tidak berubah)" autocomplete="new-password"></div></div>`).join('') + '<button class="btn sec" id="rhS" style="margin-top:10px">Simpan kunci</button><p class="muted small">Ketik <code>__HAPUS__</code> untuk menghapus. Dipakai di Tahap 2 (OCR & WhatsApp).</p>';
+    $('#rhS').onclick = (e) => aksi(e.target, async () => { const d = {}; $$('[data-rh]').forEach((x) => { if (x.value.trim()) d[x.dataset.rh] = x.value.trim(); }); const r = await api('rahasia.simpan', d); rr(r.daftar); }, 'Kunci disimpan');
+  };
+  api('rahasia.daftar').then(rr).catch((e) => { $('#rh').innerHTML = `<p style="color:var(--danger)">${esc(e.message)}</p>`; });
+}, { peran: ['admin'] });
