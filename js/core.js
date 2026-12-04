@@ -6,7 +6,7 @@
    ============================================================ */
 'use strict';
 
-const APP = { v: '1.0.0', user: null, token: null, boot: null, view: null, timers: [] };
+const APP = { v: '1.5.0', user: null, token: null, boot: null, view: null, timers: [] };
 const $ = (s, el) => (el || document).querySelector(s);
 const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -96,7 +96,7 @@ try { Object.keys(localStorage).forEach((k) => { if (k.indexOf('fp_c_') === 0 &&
 // ============================================================
 const _inflight = {};
 let _writeEpoch = 0;
-const RE_BACA = /^(boot|live|bagan|penempatan|hadir\.cari|hadir\.daftar|.*\.daftar|.*\.lihat|.*\.tabel|.*\.tugas|skor\.tugas|dos\.|dashboard|me|tugas\.saya|audit)/;
+const RE_BACA = /^(boot|live|bagan|penempatan|hadir\.cari|hadir\.daftar|.*\.daftar|.*\.lihat|.*\.tabel|.*\.tugas|skor\.tugas|dos\.|dashboard|me|tugas\.saya|audit|ai\.(list|katalog|model)$|ocr\.detail|notif\.(info|antrean)|blast\.hitung|crm\.interaksi|migrasi\.pindai)/;
 
 async function api(action, data, opts) {
   opts = opts || {};
@@ -106,7 +106,7 @@ async function api(action, data, opts) {
   const key = _writeEpoch + '|' + action + '|' + JSON.stringify(data || {});
   if (baca && _inflight[key]) return _inflight[key];
   const p = apiRun(action, data, opts);
-  if (baca) { _inflight[key] = p; p.finally(() => delete _inflight[key]); }
+  if (baca) { _inflight[key] = p; p.then(() => delete _inflight[key], () => delete _inflight[key]); }   // tanpa .finally: galat tidak jadi "unhandled rejection"
   return p;
 }
 
@@ -192,7 +192,7 @@ async function apiGet(action, params) {
     if (!j.ok) throw new Error(j.pesan || 'Gagal');
     return j.data;
   })();
-  _inflight[key] = p; p.finally(() => delete _inflight[key]);
+  _inflight[key] = p; p.then(() => delete _inflight[key], () => delete _inflight[key]);   // tanpa rantai .finally: galat tidak jadi "unhandled rejection"
   return p;
 }
 

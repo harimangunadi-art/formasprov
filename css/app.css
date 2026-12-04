@@ -376,3 +376,64 @@ textarea.in { height: auto; min-height: 80px; padding: 10px 12px; resize: vertic
   body.mode-cetak .lembar { box-shadow: none; margin: 0; width: auto; min-height: 0; padding: 0; break-after: page; page-break-after: always; }
   body.mode-cetak .lembar:last-child { break-after: auto; page-break-after: auto; }
 }
+
+/* ===================== Tahap 2 · v1.5.0: OCR, laporan, WhatsApp, migrasi ===================== */
+.note { display: block; padding: 10px 12px; border-radius: 10px; background: #E8F0FE; color: #1E3A8A; margin-bottom: 12px; line-height: 1.45; }
+.note.warn { background: #FFF4E5; color: #8A4B00; }
+.note svg.i { vertical-align: -3px; margin-right: 4px; }
+@media (max-width: 560px) { .modal-f { flex-wrap: wrap; } .modal-f .btn { flex: 1 1 auto; justify-content: center; } }
+/* Verifikasi foto lembar */
+.modal.oc-modal { max-width: 1180px; }
+.oc-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
+.oc-foto { position: sticky; top: 64px; max-height: calc(92vh - 190px); overflow: auto; border-radius: 10px; background: #111; border: 1px solid var(--line); }
+.oc-foto img { display: block; width: 100%; height: auto; cursor: zoom-in; }
+.oc-foto.zoom img { width: 230%; max-width: none; cursor: zoom-out; }
+.oc-scroll { overflow-x: auto; }
+.oc-tb { border-collapse: collapse; width: 100%; font-size: 13px; }
+.oc-tb th { font-size: 11px; color: var(--text-2); font-weight: 600; padding: 2px; text-align: center; }
+.oc-tb td { padding: 2px; text-align: center; }
+.oc-c { width: 100%; min-width: 34px; max-width: 48px; height: 36px; text-align: center; border: 1px solid var(--line); border-radius: 7px; font-weight: 700; font-size: 15px; text-transform: uppercase; background: #fff; padding: 0; }
+.oc-c:focus { outline: 2px solid var(--navy); outline-offset: 0; }
+.oc-c.ragu { background: #FFF1E0; border-color: var(--orange); }
+.oc-c.bad { background: #FDE8EA; border-color: var(--danger); color: var(--danger); }
+.oc-c:disabled { background: #F1F5F9; color: #94A3B8; }
+.oc-tb tr.oc-kurang td { background: #FDE8EA; }
+.oc-t { font-size: 18px; }
+.oc-pos .pos { color: #fff; font-weight: 800; width: 22px; height: 22px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
+@media (max-width: 860px) { .oc-wrap { grid-template-columns: 1fr; } .oc-foto { position: sticky; top: 56px; z-index: 1; max-height: 34vh; } }
+/* Grafik (SVG) */
+.vz { display: block; max-width: 100%; overflow: visible; }
+.vz text { font-family: var(--f); }
+.vz-ax { font-size: 11px; fill: var(--text-2); }
+.vz-lbl { font-size: 12px; font-weight: 600; fill: var(--text); }
+.vz [data-tv]:focus { outline: none; }
+.vz g.vz-on path { filter: brightness(1.12); }
+.vz-leg { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--text); margin-bottom: 6px; }
+.vz-leg span { display: inline-flex; align-items: center; gap: 6px; }
+.vz-leg i { display: inline-block; width: 14px; height: 2px; border-radius: 2px; }
+#vzTip { position: fixed; z-index: 1000; display: none; pointer-events: none; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--sh-h); padding: 8px 10px; font-size: 12px; max-width: 260px; }
+#vzTip .vz-r { display: flex; align-items: center; gap: 6px; line-height: 1.6; }
+#vzTip .vz-r i { display: inline-block; width: 12px; height: 2px; border-radius: 2px; flex: 0 0 auto; }
+#vzTip .vz-r b { color: var(--text); font-size: 13px; }
+#vzTip .vz-r span { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-met { padding: 8px 0; border-top: 1px solid var(--line); }
+.lp-met:first-child { border-top: 0; }
+.lp-bar { height: 8px; background: #EEF1F4; border-radius: 99px; overflow: hidden; margin-top: 6px; }
+.lp-bar > i { display: block; height: 100%; background: #257de0; border-radius: 99px; }
+.lp-chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; font-weight: 600; max-width: 100%; }
+.lp-chip i { width: 14px; height: 2px; border-radius: 2px; flex: 0 0 auto; }
+.lp-chip button { border: 0; background: transparent; cursor: pointer; padding: 4px; display: inline-flex; color: var(--text-2); }
+.lp-chip button svg.i { width: 14px; height: 14px; }
+.lp-filter .in { min-width: 0; }
+/* WhatsApp & kontak */
+.wa-st > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.wa-st > div:first-child { border-top: 0; }
+.wa-st > div > span:first-child { flex: 0 0 150px; }
+.wa-ev { padding: 12px 0; border-top: 1px solid var(--line); }
+.wa-ev textarea { margin: 8px 0 4px; font-size: 13px; }
+.wa-ev code, .card code { background: #F1F5F9; border-radius: 4px; padding: 0 4px; font-size: 11.5px; }
+.wa-bl { padding: 12px 20px; border-top: 1px solid var(--line); }
+.wa-pre { white-space: pre-wrap; word-break: break-word; background: #ECFDF3; border-radius: 10px; padding: 12px; font: 14px/1.5 var(--f); margin: 0; }
+.mg-tb { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 12px; margin-top: 10px; }
+svg.i.ai-up { transform: rotate(-90deg); } svg.i.ai-down { transform: rotate(90deg); }
+@media (max-width: 720px) { .wa-st > div > span:first-child { flex-basis: 100%; } .seg button { padding: 8px 12px; } }

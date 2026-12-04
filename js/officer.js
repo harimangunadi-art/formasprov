@@ -162,7 +162,7 @@ route('/scorer', async (p, app) => {
     }).join('');
     $('#kp').innerHTML = `<div class="keys" style="grid-template-columns:repeat(${k.keypad.length},1fr)">${keys}</div>
       <div class="helpers"><button data-h="del">${ic('back')} Hapus terakhir</button><button data-h="miss" style="color:var(--danger)">Semua ${z ? 'MISS' : 'Miss'}</button><button data-h="ulang">${ic('redo')} Ulang seri</button></div>
-      <div class="row" style="gap:10px"><button class="btn sec lg" style="flex:0 0 42%" data-h="foto" title="Tahap 2">${ic('cam')} Foto Lembar</button>
+      <div class="row" style="gap:10px"><button class="btn sec lg" style="flex:0 0 42%" data-h="foto" title="Foto lembar → dibaca AI → diperiksa">${ic('cam')} Foto Lembar</button>
       <button class="btn ok lg grow" data-h="kirim">${ic('send')} Kirim Seri</button></div>`;
   }
 
@@ -260,7 +260,7 @@ route('/scorer', async (p, app) => {
         if (!y) return; const k = K(); const kk = dkey(k, S.seri); S.draft[kk] = {}; k.slot.forEach((_, i) => S.draft[kk][i] = []); simpanDraft(); setCursorAwal(); renderBody();
       });
     } else if (h === 'kirim') kirimSeri(b);
-    else if (h === 'foto') toast('Input via foto/OCR hadir di Tahap 2.');
+    else if (h === 'foto') { if (typeof fotoLembar === 'function') fotoLembar(K(), () => muat(true)); else toast('Modul foto lembar belum termuat. Muat ulang halaman.', 'err'); }
   });
   $('#body').addEventListener('click', (e) => {
     const sn = e.target.closest('[data-seri]');

@@ -2,9 +2,9 @@
    - Aset aplikasi: cache-first (buka instan & offline)
    - Font & pustaka CDN: stale-while-revalidate
    - Panggilan API GAS: selalu jaringan (data skor ditangani antrean IndexedDB di app) */
-const VERSI = 'fp-v1.4.0';
-const ASET = ['./', './index.html', './css/app.css?v=1.4.0', './js/config.js?v=1.4.0', './js/core.js?v=1.4.0', './js/public.js?v=1.4.0',
-  './js/officer.js?v=1.4.0', './js/admin.js?v=1.4.0', './js/dokumen.js?v=1.4.0', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
+const VERSI = 'fp-v1.5.0';
+const ASET = ['./', './index.html', './css/app.css?v=1.5.0', './js/config.js?v=1.5.0', './js/core.js?v=1.5.0', './js/public.js?v=1.5.0',
+  './js/officer.js?v=1.5.0', './js/admin.js?v=1.5.0', './js/dokumen.js?v=1.5.0', './js/ai-setup.js?v=1.5.0', './js/tahap2.js?v=1.5.0', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSI).then((c) => c.addAll(ASET)).then(() => self.skipWaiting()));
