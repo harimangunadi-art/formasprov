@@ -155,25 +155,51 @@ route('/admin/event', async (p, app) => {
 // PESERTA + IMPOR (F-01, F-90, F-91)
 // ============================================================
 route('/admin/peserta', async (p, app) => {
-  const mb = adminShell(app, 'peserta', 'Peserta', isAdmin() ? `<button class="btn sm sec" id="tAdd">${ic('plus')} Tambah</button><button class="btn sm" id="tImp">${ic('upload')} Impor</button>` : '');
-  let data = [], f = { q: '', kode: qparam('kode') || '', status: '' };
+  const mb = adminShell(app, 'peserta', 'Peserta', isAdmin() ? `<button class="btn sm danger" id="tDel" hidden>${ic('trash')} Hapus terpilih</button><button class="btn sm sec" id="tAdd">${ic('plus')} Tambah</button><button class="btn sm" id="tImp">${ic('upload')} Impor</button>` : '');
+  let data = [], f = { q: '', kode: qparam('kode') || '', status: '' }, tampil = [];
+  const adm = isAdmin(), terpilih = new Set();
   mb.innerHTML = `<div class="card pad0"><div class="row wrap" style="padding:14px 16px;gap:10px"><div class="grow" style="min-width:220px;position:relative"><input class="in" id="fq" placeholder="Cari nama, kontingen, klub, no. dada…"></div>
     <div style="min-width:220px">${pilihNomor('fk', f.kode, { semua: true })}</div>
     <select class="in" id="fs" style="width:150px"><option value="">Semua status</option>${['aktif', 'DNS', 'mundur', 'DQ', 'diganti'].map((s) => `<option>${s}</option>`).join('')}</select><span class="muted small" id="cnt"></span></div>
-    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>No</th><th>Nama</th><th>G</th><th>Kontingen</th><th>Klub</th><th>Nomor</th><th>No. HP</th><th>Hadir</th><th>Status</th><th></th></tr></thead><tbody id="tb"><tr><td colspan="10"><div class="skel" style="height:200px"></div></td></tr></tbody></table></div></div>`;
+    <div class="tbl-wrap"><table class="tbl"><thead><tr>${adm ? '<th style="width:34px"><input type="checkbox" id="cAll" title="Pilih semua yang tampil"></th>' : ''}<th>No</th><th>Nama</th><th>G</th><th>Kontingen</th><th>Klub</th><th>Nomor</th><th>No. HP</th><th>Hadir</th><th>Status</th><th></th></tr></thead><tbody id="tb"><tr><td colspan="11"><div class="skel" style="height:200px"></div></td></tr></tbody></table></div></div>`;
   const render = () => {
     const q = f.q.toLowerCase();
     const rows = data.filter((x) => (!f.kode || x.kode_nomor === f.kode) && (!f.status || x.status === f.status) && (!q || [x.nama, x.kontingen, x.klub, x.no_urut].join(' ').toLowerCase().includes(q)));
+    tampil = rows.slice(0, 800);
     $('#cnt').textContent = rows.length + ' dari ' + data.length + ' peserta';
-    $('#tb').innerHTML = rows.slice(0, 800).map((x) => `<tr><td class="num">${esc(x.no_urut)}</td><td><b>${esc(x.nama)}</b></td><td>${esc(x.gender)}</td><td>${esc(x.kontingen)}</td><td>${esc(x.klub)}</td><td><span class="badge b-info">${esc(x.kode_nomor)}</span></td><td>${esc(x.no_hp)}</td>
+    $('#tb').innerHTML = tampil.map((x) => `<tr>${adm ? `<td><input type="checkbox" data-c="${x.id_peserta}" ${terpilih.has(x.id_peserta) ? 'checked' : ''}></td>` : ''}<td class="num">${esc(x.no_urut)}</td><td><b>${esc(x.nama)}</b></td><td>${esc(x.gender)}</td><td>${esc(x.kontingen)}</td><td>${esc(x.klub)}</td><td><span class="badge b-info">${esc(x.kode_nomor)}</span></td><td>${esc(x.no_hp)}</td>
       <td>${x.hadir ? `<span class="badge b-ok">${fmtJam(x.hadir)}</span>` : '<span class="badge">Belum</span>'}</td>
       <td>${x.status === 'aktif' ? '<span class="badge b-ok">aktif</span>' : `<span class="badge ${x.status === 'DQ' ? 'b-err' : ''}">${esc(x.status)}</span>`}</td>
-      <td style="white-space:nowrap">${isAdmin() ? `<button class="btn sm ghost" data-e="${x.id_peserta}" title="Ubah">${ic('edit')}</button><button class="btn sm ghost" data-st="${x.id_peserta}">Status</button>${x.status === 'aktif' ? `<button class="btn sm ghost" data-g="${x.id_peserta}">Ganti</button>` : ''}` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Belum ada peserta. Klik Impor untuk memasukkan data.</td></tr>';
+      <td style="white-space:nowrap">${isAdmin() ? `<button class="btn sm ghost" data-e="${x.id_peserta}" title="Ubah">${ic('edit')}</button><button class="btn sm ghost" data-st="${x.id_peserta}">Status</button>${x.status === 'aktif' ? `<button class="btn sm ghost" data-g="${x.id_peserta}">Ganti</button>` : ''}<button class="btn sm ghost" data-del="${x.id_peserta}" title="Hapus">${ic('trash')}</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Belum ada peserta. Klik Impor untuk memasukkan data.</td></tr>';
   };
-  const load = (force) => swr('peserta', () => api('peserta.daftar'), (d) => { data = d; render(); }, { ttl: 15000, force });
-  $('#fq').oninput = (e) => { f.q = e.target.value; render(); };
-  $('#fk').onchange = (e) => { f.kode = e.target.value; render(); };
-  $('#fs').onchange = (e) => { f.status = e.target.value; render(); };
+  const perbaruiPilih = () => {
+    const ada = new Set(data.map((x) => x.id_peserta)); [...terpilih].forEach((id) => { if (!ada.has(id)) terpilih.delete(id); });
+    const td = $('#tDel'); if (td) { td.hidden = !terpilih.size; td.innerHTML = `${ic('trash')} Hapus terpilih (${terpilih.size})`; }
+    const ca = $('#cAll'); if (ca) { const n = tampil.filter((x) => terpilih.has(x.id_peserta)).length; ca.checked = !!tampil.length && n === tampil.length; ca.indeterminate = n > 0 && n < tampil.length; }
+  };
+  const hapusPeserta = async (ids) => {
+    const list = ids.map(byId).filter(Boolean); if (!list.length) return;
+    const nama = list.slice(0, 8).map((x) => '<li>' + esc(x.nama) + ' <span class="muted small">(' + esc(x.kode_nomor) + ', ' + esc(x.kontingen) + ')</span></li>').join('') + (list.length > 8 ? `<li class="muted">…dan ${list.length - 8} lainnya</li>` : '');
+    modal('Hapus ' + list.length + ' peserta?', `<ul style="margin:0 0 10px;padding-left:20px">${nama}</ul>
+      <p class="muted small" style="margin:0 0 10px">Data peserta, penempatan bantalan, dan kehadirannya dihapus permanen. Peserta yang <b>sudah punya skor</b> tidak akan dihapus; untuk mereka gunakan status <b>mundur</b> atau <b>DQ</b>.</p>
+      <label class="f">Alasan (opsional)</label><input class="in" id="hA" placeholder="mis. salah input / dobel">`,
+    [{ label: 'Batal', cls: 'sec' }, { label: 'Hapus permanen', cls: 'danger', onClick: async (el) => {
+      const r = await api('peserta.hapus', { ids: list.map((x) => x.id_peserta), alasan: $('#hA', el).value });
+      list.forEach((x) => terpilih.delete(x.id_peserta));
+      if (r.ditolak && r.ditolak.length) toast(`${r.dihapus} dihapus. ${r.ditolak.length} tidak dihapus karena sudah punya skor: ${r.ditolak.slice(0, 3).map((x) => x.nama).join(', ')}${r.ditolak.length > 3 ? '…' : ''}. Gunakan status mundur/DQ untuk mereka.`, 'err', 8000);
+      else toast(r.dihapus + ' peserta dihapus', 'ok');
+      load(true);
+    } }]);
+  };
+  const load = (force) => swr('peserta', () => api('peserta.daftar'), (d) => { data = d; render(); perbaruiPilih(); }, { ttl: 15000, force });
+  $('#fq').oninput = (e) => { f.q = e.target.value; render(); perbaruiPilih(); };
+  $('#fk').onchange = (e) => { f.kode = e.target.value; render(); perbaruiPilih(); };
+  $('#fs').onchange = (e) => { f.status = e.target.value; render(); perbaruiPilih(); };
+  mb.addEventListener('change', (e) => {
+    const c = e.target;
+    if (c.id === 'cAll') { tampil.forEach((x) => { if (c.checked) terpilih.add(x.id_peserta); else terpilih.delete(x.id_peserta); }); $$('[data-c]', mb).forEach((b) => { b.checked = c.checked; }); perbaruiPilih(); }
+    else if (c.dataset && c.dataset.c) { if (c.checked) terpilih.add(c.dataset.c); else terpilih.delete(c.dataset.c); perbaruiPilih(); }
+  });
   const byId = (id) => data.find((x) => x.id_peserta === id);
   const formPeserta = (x) => modal(x ? 'Ubah peserta' : 'Tambah peserta', `<div class="grid g2">
       <div><label class="f">Nama</label><input class="in" id="pN" value="${esc(x ? x.nama : '')}"></div><div><label class="f">Nomor lomba</label>${pilihNomor('pK', x ? x.kode_nomor : '')}</div>
@@ -189,6 +215,7 @@ route('/admin/peserta', async (p, app) => {
   mb.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.e) formPeserta(byId(b.dataset.e));
+    if (b.dataset.del) hapusPeserta([b.dataset.del]);
     if (b.dataset.st) {
       const x = byId(b.dataset.st);
       modal('Status ' + x.nama, `<label class="f">Status baru</label><select class="in" id="sS">${['aktif', 'DNS', 'mundur', 'DQ'].map((s) => `<option ${s === x.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
@@ -207,6 +234,7 @@ route('/admin/peserta', async (p, app) => {
     }
   });
   const ta = $('#tAdd'); if (ta) ta.onclick = () => formPeserta(null);
+  const tdl = $('#tDel'); if (tdl) tdl.onclick = () => hapusPeserta([...terpilih]);
   const ti = $('#tImp'); if (ti) ti.onclick = () => imporWizard(() => load(true));
   await load();
 }, { peran: PERAN_PANEL });
@@ -752,9 +780,33 @@ route('/admin/pengaturan', async (p, app) => {
       <button class="btn" id="pgS">Simpan pengaturan</button></div></div>
     <div class="stack"><div class="card"><div class="card-h"><div><h3>${ic('key')} Kunci API & Token</h3><p>Disimpan di Script Properties, tidak pernah dikirim utuh ke browser</p></div></div><div id="rh"><div class="skel" style="height:120px"></div></div></div>
       <div class="card"><h3>Sistem</h3><p class="muted small">Versi aplikasi ${APP.v}. Server: <code style="word-break:break-all">${esc(FP_CONFIG.GAS_URL)}</code></p>
-        <div class="row wrap"><button class="btn sec" id="cr">${ic('refresh')} Segarkan cache server</button><button class="btn sec" id="cl">Bersihkan cache perangkat</button></div></div></div></div>`;
+        <div class="row wrap"><button class="btn sec" id="cr">${ic('refresh')} Segarkan cache server</button><button class="btn sec" id="cl">Bersihkan cache perangkat</button></div></div>
+      <div class="card" style="border-color:var(--danger)"><div class="card-h"><div><h3>${ic('arsip')} Arsipkan & mulai event baru</h3><p>Untuk memakai aplikasi lagi di event berikutnya</p></div></div>
+        <p class="small" style="margin-top:0">Seluruh spreadsheet disalin dulu ke Google Drive sebagai arsip (data lama tetap utuh dan bisa dibuka kapan saja). Lalu data event dikosongkan: <b>peserta, kehadiran, bantalan, skor, shoot-off, aduan, peringkat, juara, berita acara, log audit</b>.</p>
+        <p class="small">Yang <b>tetap</b>: arena & stand, nomor lomba & format babak, petugas & PIN, penugasan, pengaturan, kunci API.</p>
+        <button class="btn danger" id="arB">${ic('arsip')} Arsipkan & mulai event baru…</button><div id="arH"></div></div></div></div>`;
   $('#pgS').onclick = (e) => aksi(e.target, async () => { const d = {}; $$('[data-pg]').forEach((x) => d[x.dataset.pg] = x.value.trim()); await apiTulisBoot('master.pengaturan', d); }, 'Pengaturan disimpan');
   $('#cr').onclick = (e) => aksi(e.target, () => api('cache.reset'), 'Cache server disegarkan');
+  $('#arB').onclick = (e) => aksi(e.target, async () => {
+    const inf = await api('arsip.info');
+    const ev = inf.event || {}, J = inf.jumlah || {};
+    const L = [['Peserta', 'peserta'], ['Skor_Seri', 'baris skor'], ['Penempatan', 'penempatan bantalan'], ['Kehadiran', 'kehadiran'], ['Match_Aduan', 'match aduan'], ['Juara', 'juara'], ['Berita_Acara', 'berita acara']];
+    modal('Arsipkan & mulai event baru', `<p style="margin-top:0">Event sekarang: <b>${esc(ev.nama_event || '-')}</b></p>
+      <ul class="small" style="margin:0 0 12px;padding-left:20px">${L.map(([k, l]) => `<li>${J[k] || 0} ${l}</li>`).join('')}</ul>
+      <div class="grid g2"><div><label class="f">Nama event baru</label><input class="in" id="aN" value="${esc(ev.nama_event || '')}"></div><div><label class="f">Lokasi</label><input class="in" id="aL" value="${esc(ev.lokasi || '')}"></div>
+      <div><label class="f">Tanggal mulai</label><input class="in" type="date" id="aT1"></div><div><label class="f">Tanggal selesai</label><input class="in" type="date" id="aT2"></div></div>
+      <p class="small" style="color:var(--danger);margin:12px 0 6px">Data event di aplikasi akan dikosongkan. Arsip salinan spreadsheet dibuat lebih dulu. Ketik <b>${esc(inf.konfirmasi)}</b> untuk melanjutkan.</p>
+      <input class="in" id="aK" autocomplete="off" placeholder="${esc(inf.konfirmasi)}">`,
+    [{ label: 'Batal', cls: 'sec' }, { label: 'Arsipkan & kosongkan', cls: 'danger', onClick: async (el) => {
+      if ($('#aK', el).value.trim().toUpperCase() !== inf.konfirmasi) { toast('Ketik ' + inf.konfirmasi + ' untuk konfirmasi', 'err'); return false; }
+      const r = await apiTulisBoot('arsip.event', { konfirmasi: $('#aK', el).value.trim(), nama_event: $('#aN', el).value.trim(), lokasi: $('#aL', el).value.trim(), tanggal_mulai: $('#aT1', el).value, tanggal_selesai: $('#aT2', el).value });
+      Object.keys(MEM).forEach((k) => { if (k !== 'boot') delete MEM[k]; });
+      Object.keys(localStorage).filter((k) => k.indexOf('fp_c_') === 0 && k !== 'fp_c_boot').forEach((k) => localStorage.removeItem(k));
+      try { Object.keys(sessionStorage).filter((k) => k.indexOf('fp_c_') === 0).forEach((k) => sessionStorage.removeItem(k)); } catch (x) {}
+      $('#arH').innerHTML = `<p class="small" style="margin:10px 0 0">${ic('check')} Arsip tersimpan: <a href="${esc(r.url_arsip)}" target="_blank" rel="noopener">${esc(r.nama_arsip)}</a>. Event baru <b>${esc(r.event.nama_event)}</b> siap diisi peserta.</p>`;
+      toast('Event diarsipkan. Siap untuk event baru.', 'ok', 5000);
+    } }], { wide: true, sticky: true });
+  });
   $('#cl').onclick = () => { Object.keys(localStorage).filter((k) => k.indexOf('fp_c_') === 0).forEach((k) => localStorage.removeItem(k)); Object.keys(MEM).forEach((k) => delete MEM[k]); toast('Cache perangkat dibersihkan', 'ok'); };
   const rr = (list) => {
     $('#rh').innerHTML = list.map((r) => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div class="row between"><b class="small">${esc(r.label)}</b>${r.ada ? `<span class="badge b-ok">${esc(r.samaran)}</span>` : '<span class="badge">Belum diisi</span>'}</div>
