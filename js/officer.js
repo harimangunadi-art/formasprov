@@ -13,7 +13,7 @@ route('/scorer', async (p, app) => {
   const params = isPetugasPenuh ? { arena: qparam('arena') || arenaPilih('sc_arena'), stand_awal: qparam('dari') || LS.get('sc_dari', 1), stand_akhir: qparam('sampai') || LS.get('sc_sampai', 10) } : {};
   const S = {
     kartu: [], ki: LS.get('sc_ki', 0), seri: null, cur: { s: 0, a: 0 },
-    draft: LS.get('sc_draft', {}), antre: [], timer: null, sisa: 0, editMode: false
+    draft: LS.get('sc_draft', {}), antre: [], timer: null, sisa: 0, editMode: false, so: []
   };
   const keyTugas = 'tugas_' + u.id + '_' + JSON.stringify(params);
 
@@ -23,7 +23,7 @@ route('/scorer', async (p, app) => {
       <span class="num" id="hSeri" style="font-size:24px"></span><span class="timer num" id="tmr" title="Ketuk untuk mulai/berhenti">--:--</span>
       <button class="btn ghost sm" id="mn" style="color:#fff">${ic('menu')}</button></div>
       <div class="conn" id="conn"><span class="row" style="gap:6px">${ic('wifi')} Online · tersinkron</span><span id="jam"></span></div>
-      <div class="stabs" id="stabs"></div></div>
+      <div class="stabs" id="stabs"></div><div id="soBar"></div><div id="fotoQ"></div></div>
     <div class="sc-body" id="body"><div class="skel" style="height:160px"></div></div>
     <div class="kp" id="kp"></div></div>`;
 
@@ -39,6 +39,17 @@ route('/scorer', async (p, app) => {
   };
   SYNC.on(async () => { renderConn(); S.antre = await QDB.all(); if ($('#body')) renderBody(); });
   APP.timers.push(setInterval(renderConn, 30000));
+
+  // ---------- Antrean foto lembar offline (F-55) ----------
+  const renderFotoQ = () => {
+    const el = $('#fotoQ'); if (!el) return false;   // layar sudah ditutup → berhenti mendengar
+    if (typeof FOTOQ === 'undefined' || (!FOTOQ.jumlah && !FOTOQ.gagal)) { el.innerHTML = ''; return true; }
+    const teks = [FOTOQ.jumlah ? `${FOTOQ.jumlah} foto lembar menunggu dikirim` : '', FOTOQ.gagal ? `${FOTOQ.gagal} foto ditolak server` : ''].filter(Boolean).join(' · ');
+    el.innerHTML = `<div class="fotoq"><span class="row" style="gap:6px">${ic('cam')} ${teks}</span><a id="fqLihat">Lihat</a></div>`;
+    $('#fqLihat').onclick = () => lihatAntreFoto();
+    return true;
+  };
+  if (typeof FOTOQ !== 'undefined') { FOTOQ.on(renderFotoQ); FOTOQ.refresh(); }
 
   async function lihatGagal() {
     const all = (await QDB.all()).filter((x) => x.status === 'gagal');
@@ -285,7 +296,7 @@ route('/scorer', async (p, app) => {
       LS.set('sc_arena', $('#mA', el).value); LS.set('sc_dari', $('#mD', el).value); LS.set('sc_sampai', $('#mS', el).value);
       location.hash = `#/scorer?arena=${$('#mA', el).value}&dari=${$('#mD', el).value}&sampai=${$('#mS', el).value}`; navigasi();
     } }] : []);
-    $('#mR', m.el).onclick = () => { m.close(); muat(true); };
+    $('#mR', m.el).onclick = () => { m.close(); muat(true); muatSO(); };
     $('#mL', m.el).onclick = async () => { if (SYNC.jumlah && !(await konfirmasi('Masih ada antrean', SYNC.jumlah + ' skor belum terkirim. Tetap keluar? Antrean tetap tersimpan di perangkat ini.', 'Keluar'))) return; m.close(); logout(); };
     $('#mK', m.el).onclick = async () => { m.close(); const isi = await tanya('Laporkan kejadian', 'Uraian kejadian', { area: true, ok: 'Kirim' }); if (isi) await aksi(null, () => api('kejadian.lapor', { isi, kode: K() && K().kode_nomor, babak: K() && K().babak, no_stand: K() && K().no_stand }), 'Laporan terkirim'); };
   };
@@ -301,6 +312,61 @@ route('/scorer', async (p, app) => {
     else if (e.key === 'Backspace') hapusTerakhir();
     else if (e.key === 'Enter') kirimSeri();
   });
+
+  // ---------- Shoot off dari layar scorer (F-76) ----------
+  function renderSO() {
+    const b = $('#soBar'); if (!b) return;
+    if (!S.so.length) { b.innerHTML = ''; return; }
+    const stands = [...new Set(S.so.flatMap((x) => x.stand))].sort((a, c) => a - c);
+    b.innerHTML = `<button class="sobar" id="soBtn"><span class="row" style="gap:8px">${ic('flag')} Shoot off perlu diisi (${S.so.length}) · stand ${esc(stands.join(', '))}</span><b>Isi</b></button>`;
+    $('#soBtn').onclick = () => (S.so.length === 1 ? isiSO(S.so[0]) : pilihSO());
+  }
+  function pilihSO() {
+    const m = modal('Pilih shoot off', `<div class="stack">${S.so.map((x, i) => `<button class="btn sec block" data-soi="${i}" style="justify-content:flex-start;text-align:left;white-space:normal">${ic('flag')} ${esc(x.kode)} ${esc(x.nama_babak)} · ${esc(x.judul)} · stand ${esc(x.stand.join('/'))}</button>`).join('')}</div>`, []);
+    m.el.addEventListener('click', (e) => { const b = e.target.closest('[data-soi]'); if (b) { m.close(); isiSO(S.so[Number(b.dataset.soi)]); } });
+  }
+  function isiSO(it) {
+    const ronde = (x) => (x.so || []).map((r) => Number(r.panah_ke) || 0);
+    const maxR = Math.max(0, ...it.pegiat.flatMap(ronde));
+    const milik = it.pegiat.filter((x) => x.tugas);
+    const pk0 = maxR > 0 && milik.some((x) => !ronde(x).includes(maxR)) ? maxR : maxR + 1;
+    const nilaiDi = (x, pk) => (x.so || []).find((r) => Number(r.panah_ke) === pk);
+    const riwayat = (x) => (x.so || []).length ? (x.so || []).slice().sort((a, c) => a.panah_ke - c.panah_ke).map((r) => `SO${r.panah_ke}: <b>${esc(r.nilai)}</b>${r.jarak_ke_pusat_mm !== '' && r.jarak_ke_pusat_mm != null ? ' · ' + esc(r.jarak_ke_pusat_mm) + ' mm' : ''}${r.menang ? ' · menang' : ''}`).join(' &nbsp; ') : 'Belum ada shoot off';
+    const m = modal('Shoot off · ' + it.kode + ' ' + it.nama_babak, `<p class="muted small" style="margin-top:0">${esc(it.judul)}. Satu panah penentu. Nilai lebih tinggi menang; bila sama, Judge memutuskan yang lebih dekat ke titik tengah.</p>
+      <div class="row" style="gap:10px;align-items:center"><label class="f" style="margin:0">Panah shoot off ke-</label><input class="in num" type="number" id="soN" min="1" value="${pk0}" style="width:80px;font-size:20px"></div>
+      <div class="stack" style="margin-top:10px">${it.pegiat.filter((x) => x.tugas).map((x) => {
+        const ada = nilaiDi(x, pk0);
+        return `<div class="pcard ${x.tugas ? '' : 'off'}" data-p="${esc(x.id_peserta)}" data-t="${x.tugas ? 1 : 0}" data-val="${x.tugas && ada ? esc(ada.nilai) : ''}"><div class="in2">
+          <div class="row between" style="align-items:flex-start"><div style="min-width:0"><div class="nama truncate">${esc(x.nama)}</div><div class="muted small truncate">${esc(x.kontingen || '')} · stand ${esc(x.no_stand)}</div></div></div>
+          <div class="small muted" style="margin-top:4px">${riwayat(x)}</div>
+          ${x.tugas ? `<div class="sokeys">${it.keypad.map((k) => `<button type="button" class="key ${ada && String(ada.nilai).toUpperCase() === String(k).toUpperCase() ? 'on' : ''}" data-sv="${esc(k)}">${esc(k)}</button>`).join('')}</div>
+            <div class="row" style="gap:8px;margin-top:8px;align-items:center"><label class="small" style="font-weight:600">Jarak ke titik tengah (mm, bila diukur)</label><input class="in" type="number" inputmode="numeric" data-j value="${ada && ada.jarak_ke_pusat_mm !== '' && ada.jarak_ke_pusat_mm != null ? esc(ada.jarak_ke_pusat_mm) : ''}" style="width:100px"></div>`
+            : ''}</div></div>`;
+      }).join('')}</div>
+      ${it.pegiat.some((x) => !x.tugas) ? `<details style="margin-top:10px"><summary class="small" style="cursor:pointer;font-weight:600">${it.pegiat.filter((x) => !x.tugas).length} pegiat lain dalam tie ini (stand lain, diisi scorer stand tersebut)</summary>
+        <div class="stack small" style="margin-top:6px">${it.pegiat.filter((x) => !x.tugas).map((x) => `<div class="muted" data-p="${esc(x.id_peserta)}" data-t="0">Stand ${esc(x.no_stand)} · ${esc(x.nama)} · ${esc(x.kontingen || '')} · ${riwayat(x)}</div>`).join('')}</div></details>` : ''}`, [
+      { label: 'Batal', cls: 'sec' },
+      { label: ic('send') + ' Simpan shoot off', cls: 'ok', onClick: async (el) => {
+        const pk = Number($('#soN', el).value) || 1;
+        const rows = $$('[data-p][data-t="1"]', el);
+        const entries = rows.map((r) => ({ id_peserta: r.dataset.p, panah_ke: pk, nilai: r.dataset.val, jarak_ke_pusat_mm: $('[data-j]', r).value }));
+        if (entries.some((e) => !e.nilai)) { toast('Ketuk nilai untuk semua pegiat di stand Anda', 'err'); return false; }
+        await api('so.simpan', Object.assign({ kode: it.kode, babak: it.babak, konteks: it.konteks, ref: it.ref, entries }, params));
+        vib([30, 40, 30]);
+        toast('Shoot off tersimpan', 'ok');
+        muatSO();
+      } }
+    ]);
+    m.el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-sv]'); if (!b) return;
+      const card = b.closest('[data-p]'); card.dataset.val = b.dataset.sv; vib(12);
+      $$('[data-sv]', card).forEach((x) => x.classList.toggle('on', x === b));
+    });
+  }
+  function muatSO() {
+    if (!navigator.onLine) return Promise.resolve();
+    return api('so.tugas', params).then((d) => { S.so = (d && d.so) || []; renderSO(); }).catch(() => { });
+  }
 
   // ---------- Muat tugas (cache lokal → tampil instan, juga saat offline) ----------
   async function muat(force) {
@@ -319,6 +385,8 @@ route('/scorer', async (p, app) => {
   }
   renderConn();
   await muat();
+  muatSO();
+  APP.timers.push(setInterval(muatSO, 60000));
   // Segarkan tugas berkala (ganti babak / perubahan penempatan) tanpa mengganggu input
   APP.timers.push(setInterval(() => { if (navigator.onLine && !SYNC.jumlah) api('skor.tugas', params).then((d) => { const lama = JSON.stringify(S.kartu.map((k) => [k.key, k.versi, k.slot.map((s) => s.id_peserta)])); MEM[keyTugas] = { t: Date.now(), d }; LS.set('c_' + keyTugas, MEM[keyTugas]); const baru = JSON.stringify((d.kartu || []).map((k) => [k.key, k.versi, k.slot.map((s) => s.id_peserta)])); S.kartu = d.kartu || []; if (lama !== baru) { toast('Penempatan diperbarui'); renderAll(); } else renderBody(); }).catch(() => { }); }, 60000));
   SYNC.run();

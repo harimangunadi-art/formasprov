@@ -437,3 +437,14 @@ textarea.in { height: auto; min-height: 80px; padding: 10px 12px; resize: vertic
 .mg-tb { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 12px; margin-top: 10px; }
 svg.i.ai-up { transform: rotate(-90deg); } svg.i.ai-down { transform: rotate(90deg); }
 @media (max-width: 720px) { .wa-st > div > span:first-child { flex-basis: 100%; } .seg button { padding: 8px 12px; } }
+
+/* ---------- v1.5.1: shoot off scorer, antrean foto, selisih OCR ---------- */
+.sobar { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; border: 0; padding: 10px 14px; background: var(--orange); color: #fff; font-family: inherit; font-weight: 700; font-size: 15px; text-align: left; cursor: pointer; }
+.sobar b { flex-shrink: 0; background: #fff; color: var(--orange); border-radius: 99px; padding: 3px 12px; font-size: 14px; }
+.sokeys { display: grid; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 6px; margin-top: 8px; }
+.sokeys .key { height: 54px; font-size: 26px; }
+.sokeys .key.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.fotoq { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; font-size: 13px; font-weight: 600; background: #FFF8CC; color: var(--text); }
+.fotoq a { text-decoration: underline; cursor: pointer; font-weight: 800; }
+.oc-c.selisih { box-shadow: inset 0 0 0 2px #C2410C; border-color: #C2410C; font-weight: 800; }
+.mono { font-family: var(--fn), ui-monospace, monospace; }

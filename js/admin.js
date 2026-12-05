@@ -542,6 +542,7 @@ route('/admin/bantalan', async (p, app) => {
           <div class="row">${isAdmin() && draft ? `<button class="btn" id="pub" ${bentrok.length ? 'disabled title="Validasi semua bentrok terlebih dahulu"' : ''}>${ic('send')} Publikasikan</button>` : ''}${terbit ? '<span class="badge b-ok">Terpublikasi</span>' : ''}</div></div>
           ${bentrok.length && isAdmin() ? '<p class="small" style="color:#854D0E;margin:8px 0 0">Validasi semua bentrok terlebih dahulu: setujui dengan catatan, tukar pegiat (seret atau ketuk 2 slot), atau generate ulang.</p>' : ''}
           ${isAdmin() ? '<p class="muted small" style="margin:6px 0 0">Tukar posisi: seret kartu pegiat ke slot lain, atau ketuk satu slot lalu ketuk slot tujuan.</p>' : ''}</div>
+        ${belumCard()}
         <div id="sg">${data ? standGrid(data) : '<div class="skel" style="height:300px"></div>'}</div></div></div>`;
     if (window.innerWidth < 960) $('#bgrid').style.gridTemplateColumns = '1fr';
     $('#bK').onchange = (e) => { kode = e.target.value; LS.set('bt_kode', kode); babak = LS.get('bt_babak_' + kode, 'KUAL'); data = null; render(); load(); };
@@ -558,7 +559,48 @@ route('/admin/bantalan', async (p, app) => {
     };
     const pb = $('#pub'); if (pb) pb.onclick = async () => { await aksi(pb, () => apiTulisBoot('bantalan.publikasi', { kode: kodes, babak }), 'Penempatan dipublikasikan'); load(true); };
     pasangDnD();
+    $$('[data-tp]').forEach((b) => b.onclick = () => tempatkan(data.belum.find((x) => x.id_peserta === b.dataset.tp)));
   };
+  /** Peserta aktif yang belum punya bantalan (datang terlambat / didaftarkan setelah undian) (F-92) */
+  function belumCard() {
+    if (!isAdmin() || !data || !data.belum || !data.belum.length) return '';
+    return `<div class="card" id="belum" style="margin-bottom:14px;border-color:var(--warn)"><div class="row between wrap"><h3 style="margin:0">${ic('users')} Peserta belum punya bantalan (${data.belum.length})</h3>
+      <span class="muted small">Datang terlambat atau didaftarkan setelah undian</span></div>
+      <div class="stack" style="margin-top:10px">${data.belum.map((x) => `<div class="row between" style="gap:10px;border-top:1px solid var(--line);padding-top:8px"><div style="min-width:0"><div class="nm truncate"><b>${esc(x.nama)}</b>${data.status.length > 1 ? ` <span class="badge b-navy">${esc(x.kode_nomor)}</span>` : ''}</div><div class="muted small truncate">${esc(x.kontingen)}${x.klub ? ' · ' + esc(x.klub) : ''}</div></div>
+        <button class="btn sm navy" data-tp="${esc(x.id_peserta)}">${ic('plus')} Tempatkan</button></div>`).join('')}</div></div>`;
+  }
+  function slotKosong(kodeP) {
+    const f = FORMATS(kodeP).find((x) => x.babak === babak) || {};
+    const ukuran = { AB: 2, ABC: 3, ABCD: 4 }[f.skema] || 3, out = [];
+    data.stands.filter((s) => s.kode_nomor === kodeP).forEach((s) => {
+      for (let i = 0; i < ukuran; i++) {
+        const pos = 'ABCD'[i], x = s.slot.find((y) => y.posisi === pos);
+        if (!x) out.push({ no_stand: s.no_stand, posisi: pos, gelombang: s.gelombang, ket: 'kosong' });
+        else if (x.status && x.status !== 'aktif') out.push({ no_stand: s.no_stand, posisi: pos, gelombang: s.gelombang, ket: 'bekas ' + x.nama + ' (' + x.status + ')' });
+      }
+    });
+    return out;
+  }
+  function tempatkan(ps) {
+    if (!ps) return;
+    const berjalan = data.status.some((s) => s.kode === ps.kode_nomor && s.status === 'berjalan');
+    const kosong = slotKosong(ps.kode_nomor), multiGel = new Set(data.stands.map((s) => s.gelombang)).size > 1;
+    modal('Tempatkan ' + ps.nama, `<p class="muted small" style="margin:0 0 10px">${esc(ps.kontingen)}${ps.klub ? ' · ' + esc(ps.klub) : ''} · ${esc(ps.kode_nomor)}</p>
+      <label class="f">Slot tujuan</label><select class="in" id="tpS"><option value="">Otomatis (slot kosong terbaik, hindari kontingen sama)</option>
+      ${kosong.map((k) => `<option value="${k.no_stand}|${k.posisi}|${esc(k.gelombang)}">Stand ${String(k.no_stand).padStart(2, '0')}${k.posisi}${multiGel ? ' · gel. ' + esc(k.gelombang) : ''} · ${esc(k.ket)}</option>`).join('')}</select>
+      <p class="muted small" style="margin:6px 0 12px">Bila semua slot penuh, sistem membuka stand baru setelah stand terakhir. Peserta lain tidak diacak ulang.</p>
+      ${berjalan ? '<label class="f">Alasan (wajib, babak sudah berjalan)</label><input class="in" id="tpA" placeholder="Mis. terlambat registrasi, disetujui panitia">' : ''}`, [
+      { label: 'Batal', cls: 'sec' },
+      { label: ic('plus') + ' Tempatkan', cls: 'navy', onClick: async (el) => {
+        const v = $('#tpS', el).value, alasan = $('#tpA', el) ? $('#tpA', el).value.trim() : '';
+        if (berjalan && !alasan) { toast('Alasan wajib diisi', 'err'); return false; }
+        const [no_stand, posisi, gelombang] = v ? v.split('|') : [];
+        const r = await api('bantalan.tempatkan', { kode: ps.kode_nomor, babak, id_peserta: ps.id_peserta, no_stand, posisi, gelombang, alasan }, { tulis: true });
+        toast(`${ps.nama} ditempatkan di stand ${r.no_stand}${r.posisi}`, 'ok', 4000);
+        load(true);
+      } }
+    ]);
+  }
   function standGrid(d) {
     if (!d.stands.length) return `<div class="card empty">${ic('target')}<p>Belum ada penempatan. Atur lalu klik Generate.</p></div>`;
     const f = FORMATS(kode).find((x) => x.babak === babak) || {};
@@ -624,7 +666,8 @@ route('/admin/skor', async (p, app) => {
       <input class="in" id="sq" placeholder="Cari nama / stand" style="max-width:220px" value="${esc(q)}"><span class="sp" style="flex:1"></span>
       ${data ? badgeStatus(data.status) : ''}${isAdmin() && data && data.status === 'dikunci' ? `<button class="btn sm danger" id="buka">${ic('unlock')} Buka kembali</button>` : ''}
       ${data ? `<button class="btn sm sec" id="exp">${ic('dl')} CSV</button>` : ''}</div></div>
-      ${data && data.janggal.length ? `<div class="card" style="margin-bottom:16px;border-color:var(--warn)"><h3 style="margin-bottom:8px">${ic('alert')} Penanda skor janggal (${data.janggal.length})</h3><div class="row wrap">${data.janggal.slice(0, 40).map((j) => `<span class="badge b-warn">Stand ${j.no_stand} · ${esc(j.nama)} · ${esc(j.jenis)} seri ${j.seri}</span>`).join('')}</div></div>` : ''}
+      ${data && data.janggal.length ? `<div class="card" style="margin-bottom:16px;border-color:var(--warn)"><h3 style="margin-bottom:8px">${ic('alert')} Penanda skor janggal (${data.janggal.length})</h3><div class="row wrap">${data.janggal.slice(0, 40).map((j) => `<span class="badge ${j.id_ocr ? 'b-or' : 'b-warn'}" ${j.ket ? `title="${esc(j.ket)}"` : ''}>Stand ${j.no_stand} · ${esc(j.nama)} · ${esc(j.jenis)} seri ${j.seri}</span>`).join('')}</div>
+        ${data.janggal.some((j) => j.id_ocr) ? `<div class="stack small" style="margin-top:10px">${data.janggal.filter((j) => j.id_ocr).slice(0, 20).map((j) => `<div>${ic('cam')} Stand ${j.no_stand} · <b>${esc(j.nama)}</b> seri ${j.seri}: <span class="mono">${esc(j.ket)}</span></div>`).join('')}<a class="muted" href="#/admin/ocr">Buka Verifikasi Foto Skor →</a></div>` : ''}</div>` : ''}
       <div class="card pad0"><div class="tbl-wrap"><table class="tbl" id="st"><thead><tr><th>Stand</th><th>Pegiat</th>${data ? Array.from({ length: Number(data.format.jml_seri) }, (_, i) => `<th style="text-align:center">S${i + 1}</th>`).join('') : ''}<th style="text-align:right">Total</th></tr></thead>
       <tbody>${data ? data.rows.filter((r) => !q || (r.nama + ' ' + r.no_stand).toLowerCase().includes(q.toLowerCase())).map((r) => `<tr><td><span class="pos pos-${r.posisi}" style="width:auto;padding:0 8px">${r.no_stand}${r.posisi}</span></td>
         <td><b>${esc(r.nama)}</b><div class="muted small">${esc(r.kontingen)}${r.status !== 'aktif' ? ' · <b style="color:var(--danger)">' + esc(r.status) + '</b>' : ''}</div></td>

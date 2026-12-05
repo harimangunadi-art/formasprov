@@ -47,16 +47,104 @@ async function bacaQrLembar(canvas) {
 }
 
 // ============================================================
+// ANTREAN FOTO OFFLINE (F-55) — foto disimpan di HP, dikirim otomatis saat online
+// ============================================================
+const FOTOQ = {
+  db: null, busy: false, jumlah: 0, gagal: 0, listeners: [],
+  open() {
+    if (this.db) return Promise.resolve(this.db);
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('formasprov_foto', 1);
+      r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('foto')) r.result.createObjectStore('foto', { keyPath: 'id' }); };
+      r.onsuccess = () => { this.db = r.result; res(this.db); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  async tx(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('foto', mode), out = fn(t.objectStore('foto'));
+      t.oncomplete = () => res(out && out.result !== undefined ? out.result : out);
+      t.onerror = () => rej(t.error);
+    });
+  },
+  put(x) { return this.tx('readwrite', (st) => st.put(x)); },
+  del(id) { return this.tx('readwrite', (st) => st.delete(id)); },
+  async all() { try { return (await this.tx('readonly', (st) => st.getAll())) || []; } catch (e) { return []; } },
+  on(fn) { this.listeners.push(fn); },
+  emit() { this.listeners = this.listeners.filter((f) => { try { return f(this) !== false; } catch (e) { return false; } }); },
+  async refresh() {
+    const all = await this.all();
+    this.jumlah = all.filter((x) => x.status === 'antre').length;
+    this.gagal = all.filter((x) => x.status === 'gagal').length;
+    this.emit();
+    return all;
+  },
+  async tambah(it) {
+    await this.put(Object.assign({ id: uuid(), ts: Date.now(), status: 'antre', user: APP.user && APP.user.id }, it));
+    await this.refresh();
+    this.run();
+  },
+  /** Kirim satu per satu (AI membaca ±10–40 dtk per foto). Galat jaringan → berhenti & coba lagi nanti. */
+  async run() {
+    if (this.busy || !navigator.onLine || !APP.token) return;
+    this.busy = true;
+    let terkirim = 0;
+    try {
+      const list = (await this.all()).filter((x) => x.status === 'antre' && (!x.user || !APP.user || x.user === APP.user.id)).sort((a, b) => a.ts - b.ts);
+      for (const it of list) {
+        try {
+          await api('ocr.baca', { foto: it.foto, qr: it.qr, kode: it.kode, babak: it.babak, no_stand: it.no_stand, client_id: it.id }, { timeout: 150000 });
+          await this.del(it.id); terkirim++;
+        } catch (e) {
+          if (e.offline || e.kode === 401 || e.kode === 'SERVER_BUSY') break;
+          it.status = 'gagal'; it.pesan = e.message; await this.put(it);
+        }
+      }
+    } finally { this.busy = false; await this.refresh(); }
+    if (terkirim) toast(`${terkirim} foto lembar dari antrean sudah dibaca AI. Buka Foto Lembar untuk memeriksa.`, 'ok', 6000);
+  },
+  async ulang() { for (const x of (await this.all()).filter((y) => y.status === 'gagal')) { x.status = 'antre'; delete x.pesan; await this.put(x); } await this.refresh(); this.run(); }
+};
+window.addEventListener('online', () => setTimeout(() => FOTOQ.run(), 1500));
+setInterval(() => { if (FOTOQ.jumlah) FOTOQ.run(); }, 60000);
+setTimeout(() => FOTOQ.refresh().then(() => FOTOQ.run()), 3000);
+
+/** Simpan foto ke antrean HP (offline / jaringan putus saat kirim) */
+async function antreFoto(k, ft, qr) {
+  await FOTOQ.tambah({ foto: ft.dataUrl, qr, kode: k.kode_nomor, babak: k.babak, no_stand: k.no_stand, kb: ft.kb });
+  toast(`Foto stand ${k.no_stand} disimpan di HP. Terkirim otomatis saat online.`, 'ok', 5000);
+}
+
+/** Daftar foto yang belum terkirim (scorer) */
+async function lihatAntreFoto() {
+  const all = await FOTOQ.all();
+  const m = modal('Foto lembar belum terkirim', all.length ? all.sort((a, b) => a.ts - b.ts).map((x) => `<div class="lead" data-fq="${esc(x.id)}"><img src="${x.foto}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:8px;background:#111"><div class="grow"><b>Stand ${esc(x.no_stand)}</b> · ${esc(x.kode)} ${esc(x.babak)}
+      <div class="small muted">${new Date(x.ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} · ${esc(x.kb || '')} KB</div>${x.pesan ? `<div class="small" style="color:var(--danger)">${esc(x.pesan)}</div>` : ''}</div>
+      ${x.status === 'gagal' ? '<span class="badge b-err">Ditolak</span>' : '<span class="badge b-warn">Antre</span>'}<button class="btn sm sec" data-fqdel="${esc(x.id)}">Buang</button></div>`).join('') : '<p>Semua foto sudah terkirim.</p>', [
+    { label: 'Tutup', cls: 'sec' },
+    { label: `${ic('send')} Kirim sekarang`, onClick: async () => { if (!navigator.onLine) { toast('Masih offline.', 'err'); return false; } await FOTOQ.ulang(); } }
+  ]);
+  m.el.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-fqdel]'); if (!b) return;
+    if (!(await konfirmasi('Buang foto', 'Foto ini akan dihapus dari HP dan tidak dikirim. Lanjutkan?', 'Buang', 'danger'))) return;
+    await FOTOQ.del(b.dataset.fqdel); await FOTOQ.refresh(); const row = b.closest('[data-fq]'); if (row) row.remove();
+  });
+}
+
+// ============================================================
 // PAKET C — kirim foto lembar (Scorer dari HP; Judge/Admin dari panel)
 // ============================================================
 /** Dipanggil tombol "Foto Lembar" di layar scorer. k = kartu stand aktif. */
 function fotoLembar(k, selesai) {
-  if (!navigator.onLine) { toast('Butuh koneksi internet untuk membaca foto. Isi manual dulu, kirim foto nanti.', 'err', 5000); return; }
+  const off = !navigator.onLine;
   const m = modal('Foto lembar skor', `<p class="small" style="margin-top:0"><b>Stand ${esc(k.no_stand)}</b> · ${esc(k.kode_nomor)} · ${esc(k.nama_babak || k.babak)}</p>
+    ${off ? `<div class="note warn small" style="margin-bottom:10px">${ic('wifioff')} Sedang offline. Foto disimpan di HP dan dikirim otomatis begitu ada sinyal. Hasil bacaan AI muncul di daftar <b>Menunggu konfirmasi</b>.</div>` : ''}
     <ul class="small muted" style="margin:0 0 12px;padding-left:18px"><li>Letakkan lembar di permukaan datar, tanpa bayangan.</li><li>Seluruh tabel skor dan QR di pojok lembar harus terlihat.</li><li>AI hanya membantu membaca. Anda tetap memeriksa sebelum disimpan.</li></ul>
     <label class="btn lg block" style="justify-content:center">${ic('cam')} Ambil foto lembar<input type="file" accept="image/*" capture="environment" id="ocF" hidden></label>
     <div id="ocP" style="margin-top:12px"></div><div id="ocL" style="margin-top:12px"></div>`, [], { sticky: true });
-  const daftarTunggu = () => api('ocr.daftar', {}).then((list) => {
+  const daftarTunggu = () => (off ? Promise.resolve() : api('ocr.daftar', {})).then((list) => {
+    if (!list) return;
     const t = list.filter((j) => ['terbaca', 'manual', 'sebagian'].includes(j.status));
     const el = $('#ocL', m.el); if (!el) return;
     el.innerHTML = t.length ? `<div class="small muted" style="margin-bottom:6px">Menunggu konfirmasi Anda</div>` + t.map((j) => `<div class="lead"><div class="grow"><b>Stand ${j.no_stand}</b> · ${esc(j.kode_nomor)} ${esc(j.babak)} <span class="muted small">${tglJam(j.waktu).slice(11)}</span></div>${badgeOcr(j.status)}<button class="btn sm sec" data-oc="${esc(j.id)}">Periksa</button></div>`).join('') : '';
@@ -74,9 +162,19 @@ function fotoLembar(k, selesai) {
         P.innerHTML = `<p style="color:var(--danger)">${ic('alert')} QR di foto adalah lembar <b>stand ${esc(qr.split('|')[3])}</b>, bukan stand ${esc(k.no_stand)}. Ambil foto lembar yang benar.</p>`;
         return;
       }
+      if (!navigator.onLine) { await antreFoto(k, ft, qr); m.close(); return; }
       P.innerHTML = `<img src="${ft.dataUrl}" alt="" style="width:100%;max-height:200px;object-fit:contain;border-radius:8px;background:#111">
         <p class="small" style="margin:8px 0 0">${ic('timer')} AI sedang membaca angka di lembar (10–40 detik)… ${qr ? '· QR terbaca' : ''} · ${ft.kb} KB</p>`;
-      const r = await api('ocr.baca', { foto: ft.dataUrl, qr, kode: k.kode_nomor, babak: k.babak, no_stand: k.no_stand }, { timeout: 150000 });
+      const cid = uuid();
+      let r;
+      try { r = await api('ocr.baca', { foto: ft.dataUrl, qr, kode: k.kode_nomor, babak: k.babak, no_stand: k.no_stand, client_id: cid }, { timeout: 150000 }); }
+      catch (err) {
+        if (!err.offline) throw err;
+        // Jaringan putus di tengah kirim: simpan ke antrean (id sama → server tidak membuat lembar ganda)
+        await FOTOQ.tambah({ id: cid, foto: ft.dataUrl, qr, kode: k.kode_nomor, babak: k.babak, no_stand: k.no_stand, kb: ft.kb });
+        toast('Sinyal putus. Foto disimpan di HP dan dikirim ulang otomatis.', 'ok', 5000);
+        m.close(); return;
+      }
       m.close();
       editorOcr(Object.assign({}, r, { foto: ft.dataUrl }), selesai);
     } catch (err) { P.innerHTML = `<p style="color:var(--danger)">${esc(err.message)}</p>`; }
@@ -95,6 +193,8 @@ function editorOcr(d, selesai) {
   const ragu = {}; ((d.hasil && d.hasil.ragu) || []).forEach((x) => { ragu[x.posisi + '|' + x.seri + '|' + x.panah] = 1; });
   const tutup = d.status === 'selesai' || d.status === 'batal';
   const nilai = (v) => { v = String(v || '').toUpperCase(); if (!v || v === 'M' || v === 'MISS') return 0; if (v === 'HIT') return 1; return Number(v) || 0; };
+  /** Nilai input manual yang sudah tercatat (scorer/judge, bukan dari foto) → dasar penanda selisih (F-62) */
+  const manual = (r, s, a) => { const x = r.seri[s]; return x && x.sumber !== 'OCR' && x.panah[a] != null ? String(x.panah[a]).toUpperCase() : ''; };
   const awal = (r, s) => {
     const h = d.hasil && d.hasil.posisi && d.hasil.posisi[r.posisi];
     if (h && h[s]) return h[s].map((v) => (v == null ? '' : String(v)));
@@ -104,15 +204,15 @@ function editorOcr(d, selesai) {
   const info = d.status === 'manual'
     ? `<div class="note warn small">${ic('alert')} AI belum bisa membaca foto ini${d.pesan ? ` (${esc(d.pesan)})` : ''}. Ketik nilai dari foto, atau tekan <b>Baca ulang AI</b> setelah kunci AI diisi.</div>`
     : d.status === 'terbaca' || d.status === 'sebagian'
-      ? `<div class="note small">${ic('checkc')} Dibaca oleh <b>${esc(d.penyedia || 'AI')}</b>${d.model ? ' · ' + esc(d.model) : ''}. ${d.hasil && d.hasil.ragu.length ? `<b>${d.hasil.ragu.length} sel ragu</b> ditandai oranye.` : 'Tidak ada sel ragu.'} Periksa semua angka dengan foto.</div>`
+      ? `<div class="note small">${ic('checkc')} Dibaca oleh <b>${esc(d.penyedia || 'AI')}</b>${d.model ? ' · ' + esc(d.model) : ''}. ${d.hasil && (d.hasil.ragu || []).length ? `<b>${d.hasil.ragu.length} sel ragu</b> ditandai oranye.` : 'Tidak ada sel ragu.'} Periksa semua angka dengan foto.</div>`
       : `<div class="note small">Lembar ini sudah ${d.status === 'selesai' ? 'tersimpan' : 'dibatalkan'}.</div>`;
   const tabel = L.rows.map((r, ri) => {
     const mati = r.status && r.status !== 'aktif';
     return `<div class="oc-pos"><div class="row between" style="margin:10px 0 4px"><div class="truncate"><span class="pos pos-${esc(r.posisi)}">${esc(r.posisi)}</span> <b>${esc(r.nama || '(kosong)')}</b> <span class="muted small">${esc(r.kontingen || '')}</span></div>${mati ? `<span class="badge b-err">${esc(r.status)}</span>` : ''}</div>
       <div class="oc-scroll"><table class="oc-tb"><thead><tr><th>Seri</th>${rentang(L.jml_panah).map((a) => `<th>${a + 1}</th>`).join('')}<th>Total</th><th title="Skor yang sudah tercatat di server">Tercatat</th></tr></thead><tbody>
       ${rentang(L.jml_seri).map((s) => { const v = awal(r, s), ada = r.seri[s];
-        return `<tr data-r="${ri}" data-s="${s}"><td class="muted">${s + 1}</td>${v.map((x, a) => `<td><input class="oc-c ${ragu[r.posisi + '|' + (s + 1) + '|' + (a + 1)] ? 'ragu' : ''}" data-r="${ri}" data-s="${s}" data-a="${a}" value="${esc(x)}" maxlength="4" autocapitalize="characters" autocomplete="off" ${mati || tutup ? 'disabled' : ''} aria-label="${esc(r.posisi)} seri ${s + 1} panah ${a + 1}"></td>`).join('')}
-          <td><b class="oc-t num">0</b></td><td class="muted small">${ada ? ada.total : '–'}</td></tr>`; }).join('')}</tbody></table></div></div>`;
+        return `<tr data-r="${ri}" data-s="${s}"><td class="muted">${s + 1}</td>${v.map((x, a) => `<td><input class="oc-c ${ragu[r.posisi + '|' + (s + 1) + '|' + (a + 1)] ? 'ragu' : ''}" data-r="${ri}" data-s="${s}" data-a="${a}" data-m="${esc(manual(r, s, a))}" value="${esc(x)}" maxlength="4" autocapitalize="characters" autocomplete="off" ${mati || tutup ? 'disabled' : ''} aria-label="${esc(r.posisi)} seri ${s + 1} panah ${a + 1}"></td>`).join('')}
+          <td><b class="oc-t num">0</b></td><td class="muted small" title="${ada ? 'Sumber: ' + esc(ada.sumber || '-') + ' · ' + esc(ada.panah.join(' ')) : ''}">${ada ? ada.total : '–'}</td></tr>`; }).join('')}</tbody></table></div></div>`;
   }).join('');
   const btn = [];
   if (!tutup) {
@@ -121,6 +221,7 @@ function editorOcr(d, selesai) {
     btn.push({ label: `${ic('check')} Simpan ke skor resmi`, cls: 'ok', onClick: (el) => simpan(el) });
   }
   const m = modal(`Periksa lembar · Stand ${L.no_stand} · ${L.kode} ${L.nama_babak || L.babak}`, `${info}
+    <div id="ocSel"></div>
     <div class="oc-wrap"><div class="oc-foto" id="ocFoto" title="Ketuk untuk memperbesar">${d.foto ? `<img src="${d.foto}" alt="Foto lembar skor">` : d.url_foto ? `<p class="small" style="color:#fff;padding:12px">Foto tidak bisa ditampilkan di sini. <a href="${esc(d.url_foto)}" target="_blank" rel="noopener" style="color:#fff">Buka di Drive</a></p>` : ''}</div>
       <div><p class="small muted" style="margin:0 0 4px">Nilai sah: <b>${esc(sah.join(' · '))}</b>${z ? '' : ' (0 atau - dibaca M)'}. Baris kosong tidak disimpan.</p>${tabel}</div></div>`, btn, { wide: true, sticky: true, noFocus: true });
   m.el.querySelector('.modal').classList.add('oc-modal');
@@ -132,12 +233,24 @@ function editorOcr(d, selesai) {
   };
   const hitung = (tr) => {
     const ins = $$('.oc-c', tr); let tot = 0;
-    ins.forEach((i) => { const v = norm(i.value); i.classList.toggle('bad', !!v && sah.indexOf(v) < 0); tot += nilai(v); });
+    ins.forEach((i) => {
+      const v = norm(i.value);
+      i.classList.toggle('bad', !!v && sah.indexOf(v) < 0); tot += nilai(v);
+      const beda = !!v && !!i.dataset.m && i.dataset.m !== v;
+      i.classList.toggle('selisih', beda);
+      i.title = beda ? 'Input manual: ' + i.dataset.m + ' · foto: ' + v : '';
+    });
     $('.oc-t', tr).textContent = tot;
   };
+  const ringkasSelisih = () => {
+    const el = $('#ocSel', m.el); if (!el) return;
+    const n = $$('.oc-c.selisih', m.el).length, seri = new Set($$('.oc-c.selisih', m.el).map((i) => i.dataset.r + '|' + i.dataset.s)).size;
+    el.innerHTML = n && !tutup ? `<div class="note warn small" style="margin-bottom:8px">${ic('alert')} <b>${n} sel di ${seri} seri berbeda dengan input manual scorer</b> (bingkai oranye tua). Cocokkan dengan foto: bila disimpan, skor manual diganti nilai di tabel ini dan tercatat sebagai koreksi dari foto.</div>` : '';
+  };
   $$('tr[data-r]', m.el).forEach(hitung);
-  m.el.addEventListener('input', (e) => { const i = e.target.closest('.oc-c'); if (!i) return; i.classList.remove('ragu'); hitung(i.closest('tr')); });
-  m.el.addEventListener('change', (e) => { const i = e.target.closest('.oc-c'); if (!i) return; i.value = norm(i.value); hitung(i.closest('tr')); });
+  ringkasSelisih();
+  m.el.addEventListener('input', (e) => { const i = e.target.closest('.oc-c'); if (!i) return; i.classList.remove('ragu'); hitung(i.closest('tr')); ringkasSelisih(); });
+  m.el.addEventListener('change', (e) => { const i = e.target.closest('.oc-c'); if (!i) return; i.value = norm(i.value); hitung(i.closest('tr')); ringkasSelisih(); });
   m.el.addEventListener('keydown', (e) => {
     const i = e.target.closest('.oc-c'); if (!i || e.key !== 'Enter') return;
     e.preventDefault(); const all = $$('.oc-c:not([disabled])', m.el); const n = all[all.indexOf(i) + 1]; if (n) { n.focus(); n.select(); }
@@ -157,9 +270,10 @@ function editorOcr(d, selesai) {
     if (kurang.length) { toast(kurang.length + ' baris belum lengkap / ada nilai tidak sah (ditandai merah).', 'err', 5000); kurang[0].scrollIntoView({ block: 'center' }); return false; }
     if (!items.length) { toast('Belum ada seri yang terisi.', 'err'); return false; }
     const r = await api('ocr.konfirmasi', { id: d.id, items }, { timeout: 90000 });
+    const sel = (r.selisih || []).length;
     if (r.ditolak.length) {
       modal('Sebagian seri ditolak', `<p style="margin-top:0">${r.disimpan} seri tersimpan, ${r.ditolak.length} ditolak:</p>` + r.ditolak.map((x) => `<div class="small" style="padding:4px 0;border-top:1px solid var(--line)">${esc(x.pesan || '')}</div>`).join(''), [{ label: 'Tutup' }]);
-    } else toast(r.disimpan + ' seri tersimpan sebagai skor resmi', 'ok', 4000);
+    } else toast(r.disimpan + ' seri tersimpan sebagai skor resmi' + (sel ? ` · ${sel} seri manual dikoreksi dari foto (ditandai untuk Judge)` : ''), 'ok', sel ? 6000 : 4000);
     selesai && selesai();
   }
   return m;
@@ -199,7 +313,7 @@ route('/admin/ocr', async (p, app) => {
   const render = (list) => {
     const t = list.filter((j) => (filter === 'perlu' ? ['terbaca', 'manual', 'sebagian'].includes(j.status) : !filter || j.status === filter));
     $('#ocT').innerHTML = t.map((j) => `<tr><td class="small">${tglJam(j.waktu)}</td><td><b>${esc(j.kode_nomor)}</b> <span class="muted small">${esc(j.babak)}</span></td><td class="num" style="font-size:18px">${j.no_stand}</td>
-      <td>${badgeOcr(j.status)}${j.ragu ? ` <span class="small muted">${j.ragu} ragu</span>` : ''}</td><td class="small hide-m">${esc(j.penyedia ? j.penyedia + ' · ' + j.model : j.pesan ? 'AI gagal' : '-')}</td>
+      <td>${badgeOcr(j.status)}${j.ragu ? ` <span class="small muted">${j.ragu} ragu</span>` : ''}${j.selisih ? ` <span class="badge b-or" title="Seri input manual yang diubah dari foto">${j.selisih} seri manual diubah</span>` : ''}</td><td class="small hide-m">${esc(j.penyedia ? j.penyedia + ' · ' + j.model : j.pesan ? 'AI gagal' : '-')}</td>
       <td class="small hide-m">${esc(j.dikirim_oleh)}${j.diverifikasi_oleh ? `<div class="muted">dicek: ${esc(j.diverifikasi_oleh)}</div>` : ''}</td>
       <td style="text-align:right">${boleh || j.status === 'selesai' ? `<button class="btn sm ${['terbaca', 'manual', 'sebagian'].includes(j.status) ? '' : 'sec'}" data-oc="${esc(j.id)}">${['terbaca', 'manual', 'sebagian'].includes(j.status) && boleh ? 'Periksa' : 'Lihat'}</button>` : ''}</td></tr>`).join('')
       || `<tr><td colspan="7"><div class="empty">${ic('cam')}<p>${filter === 'perlu' ? 'Tidak ada lembar yang menunggu pemeriksaan.' : 'Belum ada data.'}</p></div></td></tr>`;
