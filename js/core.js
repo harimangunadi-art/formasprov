@@ -6,7 +6,7 @@
    ============================================================ */
 'use strict';
 
-const APP = { v: '1.5.2', user: null, token: null, boot: null, view: null, timers: [] };
+const APP = { v: '1.5.3', user: null, token: null, boot: null, view: null, timers: [] };
 const $ = (s, el) => (el || document).querySelector(s);
 const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -304,6 +304,7 @@ const SYNC = {
   async run() {
     if (this.busy) return;
     this.busy = true;
+    const mulai = Date.now(); let putus = false;
     try {
       let all = (await QDB.all()).filter((x) => x.status === 'antre').sort((a, b) => a.ts - b.ts);
       while (all.length) {
@@ -312,6 +313,7 @@ const SYNC = {
         let res;
         try { res = await api('skor.kirim', { items }, { tulis: true, tanpaBasi: true, timeout: 20000 }); }
         catch (e) {
+          putus = true;
           if (e.offline) { this.status = 'offline'; this.emit(); break; }
           if (e.kode === 401) { this.status = 'error'; this.emit(); break; }
           this.status = 'error'; this.emit(); break;
@@ -326,7 +328,9 @@ const SYNC = {
       }
     } finally {
       this.busy = false;
-      await this.refreshCount();
+      const sisa = await this.refreshCount();
+      // Seri yang masuk selagi pengiriman sebelumnya berjalan langsung dikirim (tidak menunggu putaran 10 detik)
+      if (!putus && sisa.some((x) => x.status === 'antre' && x.ts >= mulai)) setTimeout(() => this.run(), 50);
     }
   },
   async hapusGagal(id) { await QDB.del(id); await this.refreshCount(); },

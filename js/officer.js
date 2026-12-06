@@ -37,7 +37,11 @@ route('/scorer', async (p, app) => {
     const k = $('#kirimNow'); if (k) k.onclick = () => { SYNC.status = 'online'; SYNC.run(); };
     const g = $('#lihatGagal'); if (g) g.onclick = lihatGagal;
   };
-  SYNC.on(async () => { renderConn(); S.antre = await QDB.all(); if ($('#body')) renderBody(); });
+  // Pendengar milik layar ini saja: dilepas sendiri saat layar ditutup (tidak menghapus pendengar layar lain)
+  const onSync = async () => { renderConn(); S.antre = await QDB.all(); if ($('#body')) renderBody(); };
+  SYNC.on(onSync);
+  const lepas = { destroy() { SYNC.listeners = SYNC.listeners.filter((f) => f !== onSync); } };
+  const navLayar = _navSeq;
   APP.timers.push(setInterval(renderConn, 30000));
 
   // ---------- Antrean foto lembar offline (F-55) ----------
@@ -294,7 +298,8 @@ route('/scorer', async (p, app) => {
       <button class="btn danger block" id="mL">${ic('out')} Keluar</button>
       <p class="muted small">${esc(u.nama)} · ${esc(LABEL_PERAN[u.peran])}</p></div>`, isPetugasPenuh ? [{ label: 'Terapkan stand', onClick: (el) => {
       LS.set('sc_arena', $('#mA', el).value); LS.set('sc_dari', $('#mD', el).value); LS.set('sc_sampai', $('#mS', el).value);
-      location.hash = `#/scorer?arena=${$('#mA', el).value}&dari=${$('#mD', el).value}&sampai=${$('#mS', el).value}`; navigasi();
+      const tuju = `#/scorer?arena=${$('#mA', el).value}&dari=${$('#mD', el).value}&sampai=${$('#mS', el).value}`;
+      if (location.hash === tuju) navigasi(); else location.hash = tuju;   // satu kali muat, bukan dua
     } }] : []);
     $('#mR', m.el).onclick = () => { m.close(); muat(true); muatSO(); };
     $('#mL', m.el).onclick = async () => { if (SYNC.jumlah && !(await konfirmasi('Masih ada antrean', SYNC.jumlah + ' skor belum terkirim. Tetap keluar? Antrean tetap tersimpan di perangkat ini.', 'Keluar'))) return; m.close(); logout(); };
@@ -385,12 +390,13 @@ route('/scorer', async (p, app) => {
   }
   renderConn();
   await muat();
+  if (navLayar !== _navSeq) return lepas;   // layar ini sudah diganti sebelum selesai dimuat: jangan pasang pengatur waktu
   muatSO();
   APP.timers.push(setInterval(muatSO, 60000));
   // Segarkan tugas berkala (ganti babak / perubahan penempatan) tanpa mengganggu input
   APP.timers.push(setInterval(() => { if (navigator.onLine && !SYNC.jumlah) api('skor.tugas', params).then((d) => { const lama = JSON.stringify(S.kartu.map((k) => [k.key, k.versi, k.slot.map((s) => s.id_peserta)])); MEM[keyTugas] = { t: Date.now(), d }; LS.set('c_' + keyTugas, MEM[keyTugas]); const baru = JSON.stringify((d.kartu || []).map((k) => [k.key, k.versi, k.slot.map((s) => s.id_peserta)])); S.kartu = d.kartu || []; if (lama !== baru) { toast('Penempatan diperbarui'); renderAll(); } else renderBody(); }).catch(() => { }); }, 60000));
   SYNC.run();
-  return { destroy() { SYNC.listeners = []; } };
+  return lepas;
 }, { peran: ['scorer', 'judge', 'admin'] });
 
 // ============================================================
