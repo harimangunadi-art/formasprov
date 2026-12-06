@@ -6,7 +6,7 @@
    ============================================================ */
 'use strict';
 
-const APP = { v: '1.5.1', user: null, token: null, boot: null, view: null, timers: [] };
+const APP = { v: '1.5.2', user: null, token: null, boot: null, view: null, timers: [] };
 const $ = (s, el) => (el || document).querySelector(s);
 const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -111,6 +111,7 @@ async function api(action, data, opts) {
 }
 
 const jeda = (ms) => new Promise((r) => setTimeout(r, ms));
+let _navSeq = 0;           // naik setiap pindah halaman: pekerjaan halaman lama tidak menyentuh halaman baru
 let _tulisTs = 0;          // waktu tulis terakhir: cache yang lebih tua wajib diambil ulang
 /**
  * opts.sesudah = [{ key, action, data }] → aksi BACA yang dijalankan server di eksekusi yang
@@ -226,22 +227,26 @@ async function swr(key, loader, onData, opt) {
   opt = opt || {};
   const ttl = opt.ttl == null ? 15000 : opt.ttl;
   const c = MEM[key] || CS.get(key);
+  // Halaman yang sudah ditinggalkan tidak boleh lagi menggambar ke layar (data tetap masuk cache).
+  // opt.global = data bersama (boot) yang selalu diterapkan.
+  const nav = _navSeq, masihDiSini = () => opt.global || nav === _navSeq;
+  const beri = (d, dariCache) => { if (onData && masihDiSini()) onData(d, dariCache); };
   // Setelah user MENULIS, cache yang lebih tua tidak ditampilkan (wajib data baru),
   // kecuali jaringan gagal — barulah cache lama dipakai sebagai cadangan.
   const basiTulis = c && c.t < _tulisTs;
-  if (c) { MEM[key] = c; if (!basiTulis) onData && onData(c.d, true); }
+  if (c) { MEM[key] = c; if (!basiTulis) beri(c.d, true); }
   if (c && !basiTulis && Date.now() - c.t < ttl && !opt.force) return c.d;
   try {
     const d = await (_pf[key] && !opt.force ? _pf[key] : loader());
     const e = { t: Date.now(), d };
     MEM[key] = e;
     if (opt.persist !== false) CS.set(key, e);
-    if (!c || basiTulis || JSON.stringify(c.d) !== JSON.stringify(d)) onData && onData(d, false);
+    if (!c || basiTulis || JSON.stringify(c.d) !== JSON.stringify(d)) beri(d, false);
     return d;
   } catch (err) {
     if (!c) throw err;
-    if (basiTulis) onData && onData(c.d, true);
-    if (!err.offline) toast(err.message, 'err');
+    if (basiTulis) beri(c.d, true);
+    if (!err.offline && masihDiSini()) toast(err.message, 'err');
     return c.d;
   }
 }
@@ -443,7 +448,7 @@ function berandaPeran(p) {
 // DATA REFERENSI (boot) — sekali muat, cache lokal, segarkan diam-diam
 // ============================================================
 async function muatBoot(force) {
-  return swr('boot', () => api('boot'), (d) => { APP.boot = d; }, { ttl: force ? 0 : 60000, force });
+  return swr('boot', () => api('boot'), (d) => { APP.boot = d; }, { ttl: force ? 0 : 60000, force, global: true });
 }
 /** Arena terpilih: nilai tersimpan bila masih ada, selain itu arena pertama (tanpa nama arena tertanam) */
 function arenaPilih(lsKey) {
@@ -475,6 +480,7 @@ function bersihkanView() {
   APP.view = null;
 }
 async function navigasi() {
+  const seq = ++_navSeq;
   const h = decodeURIComponent((location.hash || '#/').slice(1).split('?')[0]) || '/';
   for (const r of ROUTES) {
     const m = h.match(r.re);
@@ -486,9 +492,17 @@ async function navigasi() {
     }
     bersihkanView();
     const app = $('#app');
-    try { APP.view = (await r.fn(params, app)) || null; }
-    catch (e) { console.error(e); app.innerHTML = `<div class="empty">${ic('alert')}<p>${esc(e.message)}</p><a class="btn sec" href="#/">Ke beranda</a></div>`; }
-    window.scrollTo(0, 0);
+    try {
+      const v = (await r.fn(params, app)) || null;
+      // Pengguna sudah pindah halaman sebelum halaman ini selesai dimuat: bereskan, jangan dipasang
+      if (seq === _navSeq) APP.view = v;
+      else if (v && v.destroy) { try { v.destroy(); } catch (x) { } }
+    } catch (e) {
+      console.error(e);
+      // Galat dari halaman yang sudah ditinggalkan tidak boleh menimpa halaman yang sedang dibuka
+      if (seq === _navSeq) app.innerHTML = `<div class="empty">${ic('alert')}<p>${esc(e.message)}</p><a class="btn sec" href="#/">Ke beranda</a></div>`;
+    }
+    if (seq === _navSeq) window.scrollTo(0, 0);
     return;
   }
   location.hash = '#/';
@@ -498,12 +512,15 @@ function qparam(k) { const q = (location.hash.split('?')[1] || ''); return new U
 /** Polling adaptif: berhenti saat tab tersembunyi, melambat saat diam */
 function poll(fn, ms) {
   let last = Date.now();
+  const nav = _navSeq;   // polling milik halaman ini berhenti sendiri saat halaman ditinggalkan
   const act = () => { last = Date.now(); };
   ['pointerdown', 'keydown', 'scroll'].forEach((e) => window.addEventListener(e, act, { passive: true }));
   const tick = async () => {
+    if (nav !== _navSeq) return;
     if (document.visibilityState === 'visible' && navigator.onLine) {
       try { await fn(); } catch (e) { }
     }
+    if (nav !== _navSeq) return;
     const idle = Date.now() - last > 120000;
     const jitter = Math.random() * 2000;
     const t = setTimeout(tick, (idle ? ms * 3 : ms) + jitter);
@@ -511,7 +528,7 @@ function poll(fn, ms) {
   };
   const t = setTimeout(tick, ms);
   APP.timers.push(t);
-  const onVis = () => { if (document.visibilityState === 'visible') fn().catch(() => { }); };
+  const onVis = () => { if (nav !== _navSeq) return document.removeEventListener('visibilitychange', onVis); if (document.visibilityState === 'visible') fn().catch(() => { }); };
   document.addEventListener('visibilitychange', onVis);
   return () => document.removeEventListener('visibilitychange', onVis);
 }

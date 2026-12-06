@@ -852,9 +852,10 @@ route('/admin/pengaturan', async (p, app) => {
   });
   $('#cl').onclick = () => { Object.keys(localStorage).filter((k) => k.indexOf('fp_c_') === 0).forEach((k) => localStorage.removeItem(k)); Object.keys(MEM).forEach((k) => delete MEM[k]); toast('Cache perangkat dibersihkan', 'ok'); };
   const rr = (list) => {
+    if (!$('#rh')) return;   // halaman sudah ditinggalkan
     $('#rh').innerHTML = list.map((r) => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div class="row between"><b class="small">${esc(r.label)}</b>${r.ada ? `<span class="badge b-ok">${esc(r.samaran)}</span>` : '<span class="badge">Belum diisi</span>'}</div>
       <div class="row" style="margin-top:6px"><input class="in" type="password" data-rh="${r.kunci}" placeholder="Isi baru (kosong = tidak berubah)" autocomplete="new-password"></div></div>`).join('') + '<button class="btn sec" id="rhS" style="margin-top:10px">Simpan kunci</button><p class="muted small">Ketik <code>__HAPUS__</code> untuk menghapus. Token Fonnte dipakai untuk notifikasi WhatsApp. Kunci AI diisi di kartu <b>Penyedia AI</b> di bawah.</p>';
     $('#rhS').onclick = (e) => aksi(e.target, async () => { const d = {}; $$('[data-rh]').forEach((x) => { if (x.value.trim()) d[x.dataset.rh] = x.value.trim(); }); const r = await api('rahasia.simpan', d); rr(r.daftar); }, 'Kunci disimpan');
   };
-  api('rahasia.daftar').then(rr).catch((e) => { $('#rh').innerHTML = `<p style="color:var(--danger)">${esc(e.message)}</p>`; });
+  api('rahasia.daftar').then(rr).catch((e) => { if ($('#rh')) $('#rh').innerHTML = `<p style="color:var(--danger)">${esc(e.message)}</p>`; });
 }, { peran: ['admin'] });
