@@ -141,7 +141,7 @@ function matchHtml(m) {
     const win = m.pemenang === s;
     const nm = m['nama_' + s.toLowerCase()], kt = m['kontingen_' + s.toLowerCase()], sd = m['seed_' + s.toLowerCase()], sk = m['skor_' + s.toLowerCase()];
     const so = m['so_' + s.toLowerCase()] || [];
-    return `<div class="side ${win ? 'win' : ''}"><span class="seed">${sd || ''}</span><div class="grow"><div class="truncate">${esc(nm)}</div><div class="muted small truncate">${esc(kt)}</div></div>
+    return `<div class="msd ${win ? 'win' : ''}"><span class="seed">${sd || ''}</span><div class="grow"><div class="truncate">${esc(nm)}</div><div class="muted small truncate">${esc(kt)}</div></div>
       ${so.length ? `<span class="badge b-tie">SO ${so.map((x) => esc(x.nilai)).join('/')}</span>` : ''}<span class="sk num">${m.status === 'bye' ? '' : sk}</span></div>`;
   };
   return `<div class="match">${side('A')}${side('B')}<div class="mf"><span>${m.status === 'bye' ? 'BYE' : 'Stand ' + (m.no_stand || '-')}</span>
@@ -158,20 +158,108 @@ route('/bagan', (p, app) => {
 });
 route('/bagan/:kode', async (p, app) => {
   const n = NOMOR(p.kode);
-  pubShell(app, 'bagan', `<main class="pub-main"><a href="#/bagan" class="muted small row" style="text-decoration:none">${ic('chevl')} Semua bagan</a>
-    <div class="row" style="margin:6px 0 16px"><span class="num" style="font-size:36px;color:var(--navy)">${esc(p.kode)}</span><b>${esc(n.nama)}</b></div>
+  pubShell(app, 'bagan', `<main class="pub-main bk-main"><a href="#/bagan" class="muted small row" style="text-decoration:none">${ic('chevl')} Semua bagan</a>
+    <div class="row wrap" style="margin:6px 0 12px;gap:8px 12px"><span class="num" style="font-size:32px;color:var(--navy)">${esc(p.kode)}</span><b>${esc(n.nama)}</b></div>
     <div id="bg"><div class="skel" style="height:400px"></div></div></main>`);
-  const render = (d) => { $('#bg').innerHTML = baganHtml(d); };
+  let data = null;
+  const render = (d) => { data = d; const el = $('#bg'); if (!el) return; el.innerHTML = baganHtml(d); bkAtur(); };
   const load = (force) => swr('bagan_' + p.kode, () => apiGet('bagan', { kode: p.kode }), render, { ttl: 10000, force });
+  $('#bg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-mid]'); if (!b || !data) return;
+    let m = null; data.babak.forEach((x) => x.matches.forEach((y) => { if (y.id_match === b.dataset.mid) m = Object.assign({ nama_babak: x.nama }, y); }));
+    if (m) bkDetail(m);
+  });
   await load();
   poll(() => load(true), 15000);
 });
+
+/**
+ * Bagan aduan dua sisi: separuh atas bagan di kiri, separuh bawah di kanan, bertemu di Final (tengah).
+ * Layar lebar → kolom mendatar; layar sempit (HP) → baris menurun. Ukuran mengikuti lebar layar (tanpa geser).
+ * Urutan posisi = urutan no_match (pemenang match 2k-1 & 2k bertemu di match k babak berikutnya).
+ */
 function baganHtml(d) {
   const utama = d.babak.filter((b) => b.babak !== 'BRZ');
   const brz = d.babak.find((b) => b.babak === 'BRZ');
   if (!d.babak.some((b) => b.matches.length)) return `<div class="card empty">${ic('tree')}<p>Bagan belum tersedia. Muncul setelah babak aduan dipublikasikan.</p></div>`;
-  return `<div class="bracket">${utama.map((b) => `<div class="bcol"><h4>${esc(b.nama)}</h4>${b.matches.length ? b.matches.map(matchHtml).join('') : '<div class="match"><div class="side muted">Menunggu</div><div class="side muted">Menunggu</div></div>'}</div>`).join('')}
-    ${brz ? `<div class="bcol"><h4>${esc(brz.nama)}</h4>${brz.matches.map(matchHtml).join('') || '<div class="match"><div class="side muted">Menunggu</div></div>'}</div>` : ''}</div>`;
+  const K = Math.max(0, utama.length - 1);                       // babak sebelum final
+  const ri = utama.findIndex((b) => b.matches.length);
+  let n0 = ri < 0 ? 1 : utama[ri].matches.length * Math.pow(2, ri);
+  n0 = Math.pow(2, Math.ceil(Math.log2(Math.max(1, n0))));        // jumlah match babak pertama (pangkat 2)
+  const isi = (b, r) => { const n = Math.max(1, Math.round(n0 / Math.pow(2, r))); const a = []; for (let i = 0; i < n; i++) a.push(b.matches[i] || null); return a; };
+  const perSisi = Math.max(1, n0 / 2);
+  const kol = (b, r, list, sisi) => `<div class="bk-col ${sisi}" style="--gr:${r + 1}"><div class="bk-lbl">${esc(b.nama)}</div><div class="bk-list">${list.map((m) => bkKartu(m)).join('')}</div></div>`;
+  const kiri = [], kanan = [];
+  for (let r = 0; r < K; r++) {
+    const a = isi(utama[r], r), h = Math.ceil(a.length / 2);
+    kiri.push(kol(utama[r], r, a.slice(0, h), 'kiri'));
+    kanan.unshift(kol(utama[r], r, a.slice(h), 'kanan'));
+  }
+  const fin = utama[utama.length - 1];
+  const mf = fin ? (fin.matches[0] || null) : null, mb = brz ? (brz.matches[0] || null) : null;
+  const menang = (m) => m && m.pemenang ? { nama: m['nama_' + m.pemenang.toLowerCase()], kt: m['kontingen_' + m.pemenang.toLowerCase()] } : null;
+  const kalah = (m) => m && m.pemenang ? (m.pemenang === 'A' ? { nama: m.nama_b, kt: m.kontingen_b } : { nama: m.nama_a, kt: m.kontingen_a }) : null;
+  const podium = [['🥇', 'Juara 1', menang(mf)], ['🥈', 'Juara 2', kalah(mf)], ['🥉', 'Juara 3', menang(mb)]].filter((x) => x[2] && x[2].nama);
+  const tengah = `<div class="bk-col bk-tengah" style="--gr:${K + 1}"><div class="bk-lbl">${esc(fin ? fin.nama : 'Final')}</div><div class="bk-list">
+      ${podium.length ? `<div class="bk-podium">${podium.map((x) => `<div><span class="bk-md">${x[0]}</span><span class="bk-pn"><b>${esc(x[2].nama)}</b><small>${esc(x[1])} · ${esc(x[2].kt || '')}</small></span></div>`).join('')}</div>` : ''}
+      <div class="bk-final">${bkKartu(mf)}</div>
+      ${brz ? `<div class="bk-lbl bk-lbl2">${esc(brz.nama)}</div>${bkKartu(mb)}` : ''}</div></div>`;
+  const rapat = perSisi > 4 ? 'rapat' : '';
+  return `<div class="bk-wrap ${rapat}" data-kol="${2 * K + 1.3}" data-ps="${perSisi}">
+    <div class="bk-ctl seg"><button type="button" data-bkm="ringkas">${ic('menu')} Ringkas</button><button type="button" data-bkm="peta">${ic('tree')} Seluruh bagan</button></div>
+    <div class="bk-box"><div class="bk">${kiri.join('')}${tengah}${kanan.join('')}</div></div>
+    <p class="bk-tip muted small">Ketuk kotak pertandingan untuk melihat skor per seri.</p></div>`;
+}
+function bkNamaPendek(nm) { const w = String(nm || '').trim().split(/\s+/); return w.length > 1 ? w[0] + ' ' + w[1][0] + '.' : (w[0] || ''); }
+function bkKartu(m) {
+  if (!m) return `<div class="bk-m kosong"><div class="bk-s"><span class="bk-sd"></span><span class="bk-nm"><b>Menunggu</b></span></div><div class="bk-s"><span class="bk-sd"></span><span class="bk-nm"><b>Menunggu</b></span></div></div>`;
+  const sisi = (s) => {
+    const l = s.toLowerCase(), win = m.pemenang === s, lose = !!m.pemenang && !win, nm = m['nama_' + l] || '';
+    const so = m['so_' + l] || [];
+    return `<div class="bk-s ${win ? 'win' : ''} ${lose ? 'lose' : ''}" title="${esc(nm)}${m['kontingen_' + l] ? ' · ' + esc(m['kontingen_' + l]) : ''}"><span class="bk-sd">${esc(m['seed_' + l] || '')}</span>
+      <span class="bk-nm"><b class="bk-nl">${esc(nm)}</b><b class="bk-ns">${esc(bkNamaPendek(nm))}</b><small class="bk-kt">${esc(m['kontingen_' + l] || '')}</small></span>
+      ${so.length ? '<span class="bk-so">SO</span>' : ''}<span class="bk-sk num">${m.status === 'bye' || (!m['seri_' + l] || !m['seri_' + l].some((x) => x != null)) && !m.pemenang ? '' : esc(m['skor_' + l])}</span></div>`;
+  };
+  const ket = m.status === 'bye' ? 'BYE' : m.perlu_shoot_off ? 'Perlu shoot off' : m.pemenang ? 'Selesai' : 'Berjalan';
+  const kls = m.status === 'bye' ? 'bye' : m.perlu_shoot_off ? 'so' : m.pemenang ? 'selesai' : 'jalan';
+  return `<button type="button" class="bk-m ${kls}" data-mid="${esc(m.id_match)}">${sisi('A')}${sisi('B')}<span class="bk-f"><span>${m.status === 'bye' ? 'BYE' : 'Stand ' + esc(m.no_stand || '-')}</span><span class="bk-st">${ket}</span></span></button>`;
+}
+/**
+ * Pilih tata letak tiap bagan:
+ * - layar lebar (laptop/PC/TV): mendatar, semua babak terlihat sekaligus;
+ * - layar sempit (HP): "Ringkas" (menurun, nama terbaca) atau "Seluruh bagan" (bagan mendatar diperkecil pas selebar layar).
+ */
+function bkAtur() {
+  document.querySelectorAll('.bk-wrap').forEach((w) => {
+    const box = w.querySelector('.bk-box'), bk = w.querySelector('.bk'); if (!box || !bk) return;
+    bk.style.width = ''; bk.style.transform = ''; box.style.height = '';
+    const lebar = box.clientWidth, kol = Number(w.dataset.kol) || 3;
+    const sempit = lebar / kol < 132;
+    const peta = sempit && LS.get('bk_mode', 'ringkas') === 'peta';
+    w.classList.toggle('sempit', sempit); w.classList.toggle('peta', peta); w.classList.toggle('v', sempit && !peta);
+    w.querySelectorAll('[data-bkm]').forEach((b) => b.classList.toggle('on', b.dataset.bkm === (peta ? 'peta' : 'ringkas')));
+    if (peta) {
+      const asli = Math.ceil(kol * 150), skala = Math.min(1, lebar / asli);
+      bk.style.width = asli + 'px'; bk.style.transform = `scale(${skala})`;
+      box.style.height = Math.ceil(bk.offsetHeight * skala) + 'px';
+    }
+  });
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-bkm]'); if (!b) return;
+  LS.set('bk_mode', b.dataset.bkm); bkAtur();
+});
+window.addEventListener('resize', () => { clearTimeout(bkAtur._t); bkAtur._t = setTimeout(bkAtur, 120); });
+function bkDetail(m) {
+  const n = Math.max((m.seri_a || []).length, (m.seri_b || []).length);
+  const sel = (v) => v == null ? '<span class="muted">–</span>' : esc(v);
+  const baris = []; for (let i = 0; i < n; i++) baris.push(`<tr><td>Seri ${i + 1}</td><td class="num">${sel((m.seri_a || [])[i])}</td><td class="num">${sel((m.seri_b || [])[i])}</td></tr>`);
+  const so = (l) => (m['so_' + l] || []).map((x) => esc(x.nilai) + (x.jarak_ke_pusat_mm ? ' (' + esc(x.jarak_ke_pusat_mm) + ' mm)' : '')).join(', ');
+  const kepala = (s) => { const l = s.toLowerCase(); return `<th style="text-align:center">${m.pemenang === s ? '🏅 ' : ''}${esc(m['nama_' + l] || '-')}<div class="muted small" style="font-weight:400">${esc(m['kontingen_' + l] || '')}${m['seed_' + l] ? ' · unggulan ' + esc(m['seed_' + l]) : ''}</div></th>`; };
+  modal(`${m.nama_babak} · Stand ${m.no_stand || '-'}`, `<div class="tbl-wrap"><table class="tbl bk-dt"><thead><tr><th></th>${kepala('A')}${kepala('B')}</tr></thead><tbody>${baris.join('')}
+    <tr style="font-weight:800"><td>Total</td><td class="num">${esc(m.skor_a)}</td><td class="num">${esc(m.skor_b)}</td></tr>
+    ${(m.so_a || []).length || (m.so_b || []).length ? `<tr><td>Shoot off</td><td class="num">${so('a') || '–'}</td><td class="num">${so('b') || '–'}</td></tr>` : ''}</tbody></table></div>
+    <p class="muted small" style="margin:10px 0 0">${m.status === 'bye' ? 'BYE: lolos otomatis.' : m.perlu_shoot_off ? 'Skor sama, menunggu shoot off.' : m.pemenang ? 'Pertandingan selesai.' : 'Pertandingan berjalan.'}</p>`, []);
 }
 
 // ============================================================
@@ -195,7 +283,7 @@ route('/layar/:arena', async (p, app) => {
     $('#bs').textContent = d.nama_babak + (d.seri_target ? ' · ' + Math.round(d.seri_masuk / d.seri_target * 100) + '% seri terinput' : '');
     if (d.jenis === 'h2h') {
       const bg = await apiGet('bagan', { kode: d.kode }).catch(() => null);
-      $('#bb').innerHTML = bg ? baganHtml(bg) : '';
+      $('#bb').innerHTML = bg ? baganHtml(bg) : ''; bkAtur();
       return;
     }
     const rows = d.rows.filter((r) => r.peringkat !== '').slice(0, 16);
