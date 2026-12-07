@@ -661,7 +661,18 @@ route('/admin/skor', async (p, app) => {
   const mb = adminShell(app, 'skor', 'Babak & Skor', ['admin', 'judge'].includes(APP.user.peran) ? `<a class="btn sm" href="#/scorer">${ic('send')} Input skor</a>` : '');
   let kode = qparam('kode') || LS.get('sk_kode', APP.boot.nomor[0].kode), babak = qparam('babak') || '', data = null, q = '';
   if (!babak) { const f = FORMATS(kode); babak = (f.filter((x) => ['berjalan', 'dikunci'].includes(STATUS(kode, x.babak))).pop() || f[0] || {}).babak; }
+  // "Belum kirim": sebut seri yang benar-benar kosong (bisa seri 1 walau seri 2 sudah masuk), dihitung dari tabel
+  const janggalBenar = (d) => {
+    const maks = Math.max(0, ...d.rows.map((r) => r.seri.reduce((m, x, i) => (x ? i + 1 : m), 0)));
+    return d.janggal.map((j) => {
+      if (j.jenis !== 'belum kirim') return j;
+      const r = d.rows.find((x) => x.nama === j.nama && Number(x.no_stand) === Number(j.no_stand)); if (!r) return j;
+      const kosong = []; for (let i = 0; i < maks; i++) if (!r.seri[i]) kosong.push(i + 1);
+      return kosong.length ? Object.assign({}, j, { seri: kosong.join(', ') }) : j;
+    });
+  };
   const render = () => {
+    if (data && data.janggal) data.janggal = janggalBenar(data);
     mb.innerHTML = `<div class="card" style="margin-bottom:16px"><div class="row wrap" style="gap:12px"><div style="min-width:240px">${pilihNomor('sK', kode)}</div><div style="min-width:220px">${pilihBabak('sB', kode, babak)}</div>
       <input class="in" id="sq" placeholder="Cari nama / stand" style="max-width:220px" value="${esc(q)}"><span class="sp" style="flex:1"></span>
       ${data ? badgeStatus(data.status) : ''}${isAdmin() && data && data.status === 'dikunci' ? `<button class="btn sm danger" id="buka">${ic('unlock')} Buka kembali</button>` : ''}
