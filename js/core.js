@@ -6,7 +6,7 @@
    ============================================================ */
 'use strict';
 
-const APP = { v: '1.5.6', user: null, token: null, boot: null, view: null, timers: [] };
+const APP = { v: '1.5.7', user: null, token: null, boot: null, view: null, timers: [] };
 const $ = (s, el) => (el || document).querySelector(s);
 const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

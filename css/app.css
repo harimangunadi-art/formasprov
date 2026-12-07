@@ -537,3 +537,30 @@ svg.i.ai-up { transform: rotate(-90deg); } svg.i.ai-down { transform: rotate(90d
 .big .bk-m.kosong { background: #0D1117; color: #8B949E; border-color: #30363D; }
 .big .bk-tengah > .bk-lbl { background: var(--orange); border-color: var(--orange); color: #fff; }
 .big .bk-s.win .bk-kt { color: #4ADE80; }
+
+/* ---------- v1.5.7: Audit Log mudah dibaca ---------- */
+.au-tbl td { vertical-align: top; }
+.au-tbl .au-w { white-space: nowrap; font-size: 13px; }
+.au-tbl th:nth-child(4), .au-tbl td:nth-child(4) { min-width: 140px; max-width: 220px; }
+.au-tbl th:nth-child(5), .au-tbl td:nth-child(5) { min-width: 300px; }
+.au-tbl td:nth-child(6) { min-width: 160px; max-width: 280px; }
+.au-id { overflow-wrap: anywhere; }
+.au-p { font-size: 13px; line-height: 1.5; }
+.au-l { display: block; overflow-wrap: anywhere; }
+.au-l + .au-l { margin-top: 2px; padding-top: 2px; border-top: 1px dashed var(--line); }
+.au-l s { color: var(--text-2); }
+.au-wrap { max-height: calc(100vh - 210px); }
+.btn.au-more { margin-top: 6px; padding: 3px 10px; font-size: 12px; color: var(--navy); border: 1px solid var(--line); background: #fff; }
+.btn.au-more:hover { background: #EEF2F7; }
+.au-dt th, .au-dt td { font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .au-wrap { overflow: visible; max-height: none; }
+  .au-tbl td.au-kosong { display: none; }
+  .au-tbl, .au-tbl tbody, .au-tbl tr, .au-tbl td { display: block; width: 100%; }
+  .au-tbl thead { display: none; }
+  .au-tbl tr { border-bottom: 1px solid var(--line); padding: 10px 14px; }
+  .au-tbl td { border: 0 !important; padding: 3px 0 !important; max-width: none !important; min-width: 0 !important; }
+  .au-tbl td::before { content: attr(data-l); display: block; font-size: 11px; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
+  .au-tbl td.au-w::before, .au-tbl td[data-l="Petugas"]::before, .au-tbl td[data-l="Aksi"]::before { display: none; }
+  .au-tbl td.au-w, .au-tbl td[data-l="Petugas"], .au-tbl td[data-l="Aksi"] { display: inline-block; width: auto; margin-right: 8px; }
+}

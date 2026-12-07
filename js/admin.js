@@ -812,16 +812,113 @@ route('/admin/dos', async (p, app) => {
 // ============================================================
 route('/admin/audit', async (p, app) => {
   const mb = adminShell(app, 'audit', 'Audit Log');
-  let q = '', data = [];
-  mb.innerHTML = `<div class="card pad0"><div class="row" style="padding:14px 16px"><input class="in" id="aq" placeholder="Cari aksi, petugas, id, alasan…"></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Waktu</th><th>Petugas</th><th>Aksi</th><th>Tabel / ID</th><th>Lama</th><th>Baru</th><th>Alasan</th></tr></thead><tbody id="at"></tbody></table></div></div>`;
+  let q = '', fa = '', data = [], nama = {};
+  mb.innerHTML = `<div class="card pad0"><div class="row wrap" style="padding:14px 16px;gap:10px"><input class="in grow" id="aq" placeholder="Cari aksi, petugas, nama pegiat, alasan…" style="min-width:220px">
+      <select class="in" id="af" style="width:auto;min-width:200px"><option value="">Semua aksi</option></select><span class="muted small" id="acnt"></span></div>
+    <div class="tbl-wrap au-wrap"><table class="tbl au-tbl"><thead><tr><th>Waktu</th><th>Petugas</th><th>Aksi</th><th>Data</th><th>Perubahan</th><th>Alasan</th></tr></thead><tbody id="at"><tr><td colspan="6"><div class="skel" style="height:200px"></div></td></tr></tbody></table></div></div>`;
   const render = () => {
     const ql = q.toLowerCase();
-    $('#at').innerHTML = data.filter((a) => !ql || JSON.stringify(a).toLowerCase().includes(ql)).map((a) => `<tr><td class="small" style="white-space:nowrap">${fmtTgl(a.waktu)}</td><td><code>${esc(a.id_petugas)}</code></td><td><span class="badge b-info">${esc(a.aksi)}</span></td>
-      <td class="small">${esc(a.tabel)}<div class="muted">${esc(a.id_baris)}</div></td><td class="small" style="max-width:200px;word-break:break-all">${esc(String(a.nilai_lama).slice(0, 160))}</td><td class="small" style="max-width:240px;word-break:break-all">${esc(String(a.nilai_baru).slice(0, 200))}</td><td class="small">${esc(a.alasan)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Belum ada log.</td></tr>';
+    const sel = $('#af'); if (!sel) return;
+    const aksiAda = [...new Set(data.map((a) => a.aksi))].sort((x, y) => auditLabel(x).localeCompare(auditLabel(y)));
+    if (sel.options.length - 1 !== aksiAda.length) sel.innerHTML = '<option value="">Semua aksi</option>' + aksiAda.map((k) => `<option value="${esc(k)}" ${k === fa ? 'selected' : ''}>${esc(auditLabel(k))}</option>`).join('');
+    const rows = data.filter((a) => (!fa || a.aksi === fa) && (!ql || (JSON.stringify(a) + ' ' + auditLabel(a.aksi) + ' ' + auditTeks(a, nama)).toLowerCase().includes(ql)));
+    $('#acnt').textContent = rows.length + ' catatan';
+    $('#at').innerHTML = rows.slice(0, 300).map((a, i) => { const r = auditRingkas(a, nama);
+      return `<tr><td class="au-w" data-l="Waktu">${fmtTgl(a.waktu)}</td><td data-l="Petugas"><code>${esc(a.id_petugas)}</code></td>
+      <td data-l="Aksi"><span class="badge ${auditWarna(a.aksi)}" title="${esc(a.aksi)}">${esc(auditLabel(a.aksi))}</span></td>
+      <td class="small" data-l="Data"><b>${esc(AUDIT_TABEL[a.tabel] || a.tabel || '–')}</b><div class="muted au-id">${esc(auditId(a.id_baris, nama))}</div></td>
+      <td class="au-p" data-l="Perubahan">${r.html}${r.lebih ? `<button class="btn sm ghost au-more" data-ai="${data.indexOf(a)}">Rincian</button>` : ''}</td>
+      <td class="small${a.alasan ? '' : ' au-kosong'}" data-l="Alasan">${a.alasan ? esc(a.alasan) : '<span class="muted">–</span>'}</td></tr>`; }).join('')
+      || '<tr><td colspan="6" class="empty">Belum ada catatan.</td></tr>';
   };
   $('#aq').oninput = (e) => { q = e.target.value; render(); };
+  $('#af').onchange = (e) => { fa = e.target.value; render(); };
+  mb.addEventListener('click', (e) => { const b = e.target.closest('[data-ai]'); if (b) auditRincian(data[Number(b.dataset.ai)], nama); });
+  // Nama pegiat untuk menggantikan kode ID (PMX…) — dimuat di latar, tabel langsung tampil
+  swr('peserta', () => api('peserta.daftar'), (d) => { nama = {}; (d || []).forEach((x) => { nama[x.id_peserta] = x.nama; }); if (data.length) render(); }, { ttl: 60000 }).catch(() => { });
   await swr('audit', () => api('audit.daftar', { limit: 500 }), (d) => { data = d; render(); }, { ttl: 10000 });
 }, { peran: PERAN_PANEL });
+
+// ---------- Audit Log: terjemahan kode → kalimat yang mudah dibaca ----------
+const AUDIT_LABEL = {
+  SKOR_EDIT: 'Kirim ulang seri', SKOR_KOREKSI: 'Koreksi skor', SO_SIMPAN: 'Simpan shoot off', SO_UBAH: 'Ubah shoot off',
+  BABAK_KUNCI: 'Kunci babak', BABAK_BUKA: 'Buka kembali babak', BANTALAN_GENERATE: 'Generate bantalan', BANTALAN_PUBLIKASI: 'Publikasi bantalan',
+  BANTALAN_TUKAR: 'Tukar posisi bantalan', BANTALAN_TEMPATKAN: 'Tempatkan peserta', BENTROK_DISETUJUI: 'Setujui bentrok', STAND_PINDAH: 'Pindah stand',
+  STAND_UBAH: 'Ubah stand', STAND_RENTANG: 'Ubah rentang stand', STAND_JUMLAH: 'Ubah jumlah stand', ARENA_TAMBAH: 'Tambah arena', ARENA_UBAH: 'Ubah arena', ARENA_HAPUS: 'Hapus arena',
+  PESERTA_TAMBAH: 'Tambah peserta', PESERTA_UBAH: 'Ubah peserta', PESERTA_STATUS: 'Ubah status peserta', PESERTA_IMPOR: 'Impor peserta', PESERTA_HAPUS: 'Hapus peserta', PESERTA_GANTI: 'Ganti peserta',
+  HADIR_BATAL: 'Batalkan kehadiran', NOMOR_TAMBAH: 'Tambah nomor lomba', NOMOR_UBAH: 'Ubah nomor lomba', FORMAT_UBAH: 'Ubah format babak', EVENT_UBAH: 'Ubah event', PENGATURAN_UBAH: 'Ubah pengaturan',
+  PETUGAS_TAMBAH: 'Tambah petugas', PETUGAS_UBAH: 'Ubah petugas', PIN_RESET: 'Reset PIN', TUGAS_SIMPAN: 'Atur tugas petugas', TUGAS_HAPUS: 'Hapus tugas petugas', TUGAS_AUTO_LINE: 'Bagi line judge otomatis',
+  JUARA_TETAP: 'Tetapkan juara', BA_BUAT: 'Buat berita acara', BA_TTD: 'Tanda tangan berita acara', BA_PDF: 'Cetak berita acara', KEJADIAN: 'Laporan kejadian',
+  OCR_KIRIM: 'Kirim foto lembar', OCR_KONFIRMASI: 'Konfirmasi foto lembar', OCR_BATAL: 'Batalkan foto lembar', RAHASIA_UBAH: 'Ubah kunci API', CACHE_RESET: 'Segarkan cache server',
+  NOTIF_SETEL: 'Atur notifikasi', NOTIF_UJI: 'Uji notifikasi', NOTIF_ULANG: 'Kirim ulang notifikasi', NOTIF_BATAL: 'Batalkan notifikasi', NOTIF_PEMICU: 'Atur pemicu notifikasi',
+  BLAST_BUAT: 'Buat pesan massal', BLAST_HENTI: 'Hentikan pesan massal', CRM_TAMBAH: 'Tambah kontak', CRM_UBAH: 'Ubah kontak', CRM_HAPUS: 'Hapus kontak', CRM_SYNC: 'Sinkron kontak', CRM_CEKWA: 'Cek nomor WA',
+  MIGRASI: 'Migrasi data', ARSIP_EVENT: 'Arsipkan event'
+};
+const AUDIT_TABEL = { Skor_Seri: 'Skor', Shoot_Off: 'Shoot off', Penempatan: 'Bantalan', Status_Babak: 'Status babak', Peserta: 'Peserta', Kehadiran: 'Kehadiran', Nomor_Lomba: 'Nomor lomba',
+  Format_Babak: 'Format babak', Arena: 'Arena', Stand_Bantalan: 'Stand', Petugas: 'Petugas', Tugas_Petugas: 'Tugas petugas', Juara: 'Juara', Berita_Acara: 'Berita acara', Antrian_OCR: 'Foto lembar',
+  Pengaturan: 'Pengaturan', Event: 'Event', Match_Aduan: 'Aduan', CRM_Kontak: 'Kontak' };
+const AUDIT_KUNCI = { id_peserta: 'Pegiat', id_lama: 'Pegiat lama', panah_ke: 'Panah ke', nilai: 'Nilai', jarak_ke_pusat_mm: 'Jarak ke pusat (mm)', menang: 'Menang', nama: 'Nama', nama_baru: 'Nama baru',
+  kode_nomor: 'Nomor', babak: 'Babak', no_stand: 'Stand', posisi: 'Posisi', status: 'Status', kontingen: 'Kontingen', klub: 'Klub', no_hp: 'No. HP', gender: 'Gender', tgl_lahir: 'Tgl lahir',
+  stand: 'Stand', gelombang: 'Gelombang', bentrok: 'Bentrok', jumlah: 'Jumlah', sumber: 'Sumber', arena: 'Arena', stand_awal: 'Stand awal', stand_akhir: 'Stand akhir', id_petugas: 'Petugas', peran: 'Peran',
+  seri_ke: 'Seri', total_seri: 'Total', alasan: 'Alasan', konteks: 'Konteks', ref: 'Ref', versi: 'Versi', aktif: 'Aktif', jml_seri: 'Jumlah seri', jml_panah: 'Jumlah panah', waktu_detik: 'Waktu (detik)', jml_lolos: 'Jumlah lolos' };
+const auditLabel = (k) => AUDIT_LABEL[k] || String(k || '').toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+const auditWarna = (k) => /HAPUS|BATAL|ARSIP|RESET/.test(k) ? 'b-err' : /KOREKSI|EDIT|UBAH|TUKAR|PINDAH|BUKA|GANTI|STATUS/.test(k) ? 'b-warn' : /KUNCI|JUARA|TTD|DISETUJUI|PUBLIKASI/.test(k) ? 'b-ok' : 'b-info';
+function auditParse(v) { const t = v == null ? '' : String(v).trim(); if (!t) return null; if (/^[[{]/.test(t)) { try { return JSON.parse(t); } catch (e) { } } return t; }
+function auditVal(v, nama, k) {
+  if (v == null || v === '') return '–';
+  if (v === true || v === 'true') return 'ya'; if (v === false || v === 'false') return 'tidak';
+  if (typeof v === 'object') return JSON.stringify(v);
+  const t = String(v);
+  if (nama[t]) return nama[t];
+  if (k === 'panah' || /^([0-9MXHIT]+,)+[0-9MXHIT]+$/i.test(t)) return t.split(',').join(' ');
+  return t;
+}
+const auditId = (id, nama) => String(id || '').split('|').filter(Boolean).map((x) => nama[x] || x).join(' · ') || '–';
+const auditKey = (k) => AUDIT_KUNCI[k] || k.replace(/_/g, ' ');
+const AUDIT_PENTING = ['nama', 'id_peserta', 'kode_nomor', 'babak', 'no_stand', 'posisi', 'status', 'panah_ke', 'nilai', 'menang', 'kontingen', 'jumlah'];
+const escP = (t) => esc(String(t).length > 140 ? String(t).slice(0, 140) + '…' : t);   // ringkasan: teks panjang dipotong, utuh di Rincian
+function auditBarisObj(o, nama) {   // satu objek → "Nama Pegiat · Panah ke 1 · Nilai 4"
+  const ks = Object.keys(o).filter((k) => o[k] !== '' && o[k] != null && o[k] !== false && o[k] !== 'false')
+    .sort((x, y) => ((AUDIT_PENTING.indexOf(x) + 1 || 99) - (AUDIT_PENTING.indexOf(y) + 1 || 99)));
+  return ks.map((k) => (k === 'id_peserta' || k === 'nama' ? `<b>${escP(auditVal(o[k], nama, k))}</b>` : `${esc(auditKey(k))} <b>${escP(auditVal(o[k], nama, k))}</b>`)).join(' · ');
+}
+/** Ringkasan kolom Perubahan: paling banyak 4 baris; selebihnya lewat tombol Rincian */
+function auditRingkas(a, nama) {
+  const L = auditParse(a.nilai_lama), B = auditParse(a.nilai_baru), baris = [];
+  const obj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+  if (obj(L) && obj(B)) {
+    Object.keys(Object.assign({}, L, B)).forEach((k) => { if (String(L[k] ?? '') !== String(B[k] ?? '')) baris.push(`${esc(auditKey(k))}: <s>${escP(auditVal(L[k], nama, k))}</s> → <b>${escP(auditVal(B[k], nama, k))}</b>`); });
+    if (!baris.length) baris.push('<span class="muted">Tidak ada isi yang berubah</span>');
+  } else if (Array.isArray(B) || Array.isArray(L)) {
+    if (Array.isArray(L) && L.length) baris.push(`<span class="muted">Sebelumnya ${L.length} baris</span>`);
+    (Array.isArray(B) ? B : []).forEach((x) => baris.push(obj(x) ? auditBarisObj(x, nama) : escP(auditVal(x, nama))));
+  } else if (obj(B) || obj(L)) {
+    if (L != null && !obj(L)) baris.push(`Sebelumnya: <s>${escP(auditVal(L, nama))}</s>`);
+    if (obj(B)) Object.keys(B).filter((k) => B[k] !== '' && B[k] != null).sort((x, y) => ((AUDIT_PENTING.indexOf(x) + 1 || 99) - (AUDIT_PENTING.indexOf(y) + 1 || 99))).forEach((k) => baris.push(`${esc(auditKey(k))}: <b>${escP(auditVal(B[k], nama, k))}</b>`));
+    if (obj(L) && B == null) Object.keys(L).filter((k) => L[k] !== '' && L[k] != null).forEach((k) => baris.push(`${esc(auditKey(k))}: <s>${escP(auditVal(L[k], nama, k))}</s>`));
+  } else if (L != null && B != null) baris.push(`<s>${escP(auditVal(L, nama))}</s> → <b>${escP(auditVal(B, nama))}</b>`);
+  else if (B != null) baris.push(`<b>${escP(auditVal(B, nama))}</b>`);
+  else if (L != null) baris.push(`<s>${escP(auditVal(L, nama))}</s>`);
+  const potong = baris.slice(0, 4).map((x) => `<span class="au-l">${x}</span>`).join('') + (baris.length > 4 ? `<span class="au-l muted">… ${baris.length - 4} baris lagi</span>` : '');
+  const panjang = String(a.nilai_lama || '').length + String(a.nilai_baru || '').length;
+  return { html: potong || '<span class="muted">–</span>', lebih: baris.length > 4 || panjang > 220 || (obj(L) && obj(B)) };
+}
+const auditTeks = (a, nama) => auditRingkas(a, nama).html.replace(/<[^>]+>/g, ' ');
+/** Rincian lengkap satu catatan: sebelum & sesudah dalam bentuk tabel */
+function auditRincian(a, nama) {
+  const tabel = (v) => {
+    if (v == null) return '<p class="muted">–</p>';
+    if (Array.isArray(v)) {
+      const ks = [...new Set([].concat(...v.map((x) => (x && typeof x === 'object' ? Object.keys(x) : []))))];
+      if (!ks.length) return `<p>${v.map((x) => esc(auditVal(x, nama))).join(', ')}</p>`;
+      return `<div class="tbl-wrap"><table class="tbl au-dt"><thead><tr>${ks.map((k) => `<th>${esc(auditKey(k))}</th>`).join('')}</tr></thead><tbody>${v.map((x) => `<tr>${ks.map((k) => `<td>${esc(auditVal(x[k], nama, k))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    }
+    if (typeof v === 'object') return `<div class="tbl-wrap"><table class="tbl au-dt"><tbody>${Object.keys(v).map((k) => `<tr><th style="width:40%">${esc(auditKey(k))}</th><td>${esc(auditVal(v[k], nama, k))}</td></tr>`).join('')}</tbody></table></div>`;
+    return `<p style="overflow-wrap:anywhere">${esc(auditVal(v, nama))}</p>`;
+  };
+  modal(auditLabel(a.aksi), `<p class="muted small" style="margin-top:0">${fmtTgl(a.waktu)} · oleh <code>${esc(a.id_petugas)}</code> · ${esc(AUDIT_TABEL[a.tabel] || a.tabel || '')} ${esc(auditId(a.id_baris, nama))}${a.alasan ? ' · alasan: ' + esc(a.alasan) : ''}</p>
+    <h4 style="margin:12px 0 6px">Sebelum</h4>${tabel(auditParse(a.nilai_lama))}<h4 style="margin:16px 0 6px">Sesudah</h4>${tabel(auditParse(a.nilai_baru))}`, [], { wide: true });
+}
 
 // ============================================================
 // PENGATURAN (Kelas C di Sheet, rahasia via Script Properties)
