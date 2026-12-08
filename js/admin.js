@@ -422,7 +422,7 @@ route('/admin/stand', async (p, app) => {
       <div class="tbl-wrap" style="max-height:60vh"><table class="tbl"><thead><tr><th>ID</th><th>Nama</th><th>Peran</th><th>Tugas (${esc(ar.nama || arena)})</th><th></th></tr></thead><tbody>
       ${petugas.map((x) => `<tr style="${x.aktif ? '' : 'opacity:.5'}"><td><code>${esc(x.id_petugas)}</code></td><td><b>${esc(x.nama)}</b></td><td><span class="badge b-info">${esc(LABEL_PERAN[x.peran])}</span></td>
         <td>${x.tugas.filter((t) => t.arena === arena).map((t) => `<span class="badge" style="margin:2px">Stand ${t.stand_awal}–${t.stand_akhir}${t.babak ? ' · ' + esc(t.babak) : ''} ${isAdmin() ? `<a href="javascript:void(0)" data-th="${t.id}" style="color:var(--danger);text-decoration:none">×</a>` : ''}</span>`).join('') || '<span class="muted small">—</span>'}</td>
-        <td style="white-space:nowrap">${isAdmin() ? `<button class="btn sm ghost" data-tg="${esc(x.id_petugas)}">+ Tugas</button><button class="btn sm ghost" data-pe="${esc(x.id_petugas)}">${ic('edit')}</button><button class="btn sm ghost" data-pin="${esc(x.id_petugas)}" title="Reset PIN">${ic('key')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+        <td style="white-space:nowrap">${isAdmin() ? `<button class="btn sm ghost" data-tg="${esc(x.id_petugas)}">+ Tugas</button><button class="btn sm ghost" data-pe="${esc(x.id_petugas)}">${ic('edit')}</button><button class="btn sm ghost" data-pin="${esc(x.id_petugas)}" title="Reset PIN">${ic('key')}</button><button class="btn sm ghost" data-phap="${esc(x.id_petugas)}" title="Hapus petugas" style="color:var(--danger)">${ic('trash')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
       <button class="btn sm sec" style="margin-top:12px" id="cetakP">${ic('print')} Ekspor daftar petugas (CSV)</button></div></div>`;
   };
   const load = async (force) => {
@@ -493,6 +493,21 @@ route('/admin/stand', async (p, app) => {
     if (b.id === 'cetakP') return unduhCSV('petugas.csv', [['id', 'nama', 'peran', 'arena', 'stand_awal', 'stand_akhir', 'babak']].concat(...petugas.map((x) => x.tugas.length ? x.tugas.map((t) => [x.id_petugas, x.nama, LABEL_PERAN[x.peran], t.arena, t.stand_awal, t.stand_akhir, t.babak]) : [[x.id_petugas, x.nama, LABEL_PERAN[x.peran], '', '', '', '']])));
     if (b.dataset.pe) return formPetugas(petugas.find((x) => x.id_petugas === b.dataset.pe));
     if (b.dataset.pin) { if (await konfirmasi('Reset PIN', 'Buat PIN baru untuk ' + b.dataset.pin + '? Sesi lamanya akan berakhir.', 'Reset PIN')) tampilPin(await aksi(b, () => api('petugas.resetPin', { id_petugas: b.dataset.pin }))); return; }
+    if (b.dataset.phap) {
+      // Cek dulu berapa data yang pernah diinput akun ini (tidak menghapus apa pun)
+      let c; try { c = await aksi(b, () => api('petugas.hapus', { id_petugas: b.dataset.phap, cek: true })); } catch (er) { return; }
+      const jejak = [c.skor ? `<b>${c.skor}</b> seri skor` : '', c.shoot_off ? `<b>${c.shoot_off}</b> panah shoot off` : ''].filter(Boolean).join(' dan ');
+      modal('Hapus petugas', `<p style="margin-top:0">Hapus akun <b>${esc(c.nama)}</b> (<code>${esc(c.id_petugas)}</code>, ${esc(LABEL_PERAN[c.peran] || c.peran)}) secara permanen?</p>
+        <ul style="margin:0 0 12px;padding-left:20px"><li>Akun langsung tidak bisa login dan keluar dari semua perangkat.</li>${c.tugas ? `<li>${c.tugas} tugas stand miliknya ikut dihapus.</li>` : ''}
+        <li>${jejak ? `Akun ini pernah menginput ${jejak}. Data itu <b>tidak</b> ikut terhapus; bersihkan terpisah bila itu data uji coba.` : 'Akun ini belum pernah menginput skor.'}</li>
+        <li>Tercatat di Audit Log. ID yang sama boleh dibuat lagi nanti.</li></ul>
+        <label class="f">Ketik <b>${esc(c.id_petugas)}</b> untuk memastikan</label><input class="in" id="phK" autocomplete="off" placeholder="${esc(c.id_petugas)}">`,
+      [{ label: 'Batal', cls: 'sec' }, { label: 'Hapus permanen', cls: 'danger', onClick: async (el) => {
+        if ($('#phK', el).value.trim().toLowerCase() !== c.id_petugas) { toast('Ketik ID petugas persis untuk menghapus.', 'err'); return false; }
+        await api('petugas.hapus', { id_petugas: c.id_petugas }); swrDrop('petugas'); await load(true); toast('Petugas ' + c.id_petugas + ' dihapus', 'ok');
+      } }]);
+      return;
+    }
     if (b.dataset.th) { await aksi(null, () => api('tugas.hapus', { id: b.dataset.th })); swrDrop('petugas'); return load(true); }
     if (b.dataset.tg) {
       modal('Tugas ' + b.dataset.tg, `<div class="stack"><div class="row"><div class="grow"><label class="f">Stand awal</label><input class="in" type="number" id="tA" value="1"></div><div class="grow"><label class="f">Stand akhir</label><input class="in" type="number" id="tB" value="1"></div></div>
@@ -847,7 +862,7 @@ const AUDIT_LABEL = {
   STAND_UBAH: 'Ubah stand', STAND_RENTANG: 'Ubah rentang stand', STAND_JUMLAH: 'Ubah jumlah stand', ARENA_TAMBAH: 'Tambah arena', ARENA_UBAH: 'Ubah arena', ARENA_HAPUS: 'Hapus arena',
   PESERTA_TAMBAH: 'Tambah peserta', PESERTA_UBAH: 'Ubah peserta', PESERTA_STATUS: 'Ubah status peserta', PESERTA_IMPOR: 'Impor peserta', PESERTA_HAPUS: 'Hapus peserta', PESERTA_GANTI: 'Ganti peserta',
   HADIR_BATAL: 'Batalkan kehadiran', NOMOR_TAMBAH: 'Tambah nomor lomba', NOMOR_UBAH: 'Ubah nomor lomba', FORMAT_UBAH: 'Ubah format babak', EVENT_UBAH: 'Ubah event', PENGATURAN_UBAH: 'Ubah pengaturan',
-  PETUGAS_TAMBAH: 'Tambah petugas', PETUGAS_UBAH: 'Ubah petugas', PIN_RESET: 'Reset PIN', TUGAS_SIMPAN: 'Atur tugas petugas', TUGAS_HAPUS: 'Hapus tugas petugas', TUGAS_AUTO_LINE: 'Bagi line judge otomatis',
+  PETUGAS_TAMBAH: 'Tambah petugas', PETUGAS_UBAH: 'Ubah petugas', PETUGAS_HAPUS: 'Hapus petugas', PIN_RESET: 'Reset PIN', TUGAS_SIMPAN: 'Atur tugas petugas', TUGAS_HAPUS: 'Hapus tugas petugas', TUGAS_AUTO_LINE: 'Bagi line judge otomatis',
   JUARA_TETAP: 'Tetapkan juara', BA_BUAT: 'Buat berita acara', BA_TTD: 'Tanda tangan berita acara', BA_PDF: 'Cetak berita acara', KEJADIAN: 'Laporan kejadian',
   OCR_KIRIM: 'Kirim foto lembar', OCR_KONFIRMASI: 'Konfirmasi foto lembar', OCR_BATAL: 'Batalkan foto lembar', RAHASIA_UBAH: 'Ubah kunci API', CACHE_RESET: 'Segarkan cache server',
   NOTIF_SETEL: 'Atur notifikasi', NOTIF_UJI: 'Uji notifikasi', NOTIF_ULANG: 'Kirim ulang notifikasi', NOTIF_BATAL: 'Batalkan notifikasi', NOTIF_PEMICU: 'Atur pemicu notifikasi',
