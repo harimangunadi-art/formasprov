@@ -305,6 +305,94 @@ function imporWizard(selesai) {
     });
   }
 }
+/** Baca file Excel/CSV → { header, rows } (dipakai impor peserta & petugas) */
+async function bacaFileTabel(file) {
+  if (/\.csv$/i.test(file.name)) {
+    const txt = await file.text();
+    const sep = (txt.split('\n')[0].match(/;/g) || []).length > (txt.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+    const arr = parseCSV(txt.replace(/^﻿/, ''), sep);
+    return { header: arr[0] || [], rows: arr.slice(1).filter((r) => r.join('').trim()) };
+  }
+  await muatScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+  const arr = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+  return { header: arr[0] || [], rows: arr.slice(1).filter((r) => r.join('').trim()) };
+}
+
+/** Wizard impor petugas: file Excel/CSV → cocokkan kolom → pratinjau → impor → daftar PIN akun baru */
+function imporPetugas(selesai) {
+  let header = [], rows = [], sumber = '';
+  const KOLOM = [['id_petugas', 'ID Petugas', /^id|id.?petugas|username|user|login/i], ['nama', 'Nama', /nama|name/i], ['peran', 'Peran', /peran|role|jabatan|tugas.?sebagai|posisi/i],
+    ['no_hp', 'No. HP', /hp|telp|phone|wa|whatsapp/i], ['pin', 'PIN (opsional)', /pin/i], ['arena', 'Arena (opsional)', /arena|lapangan/i],
+    ['stand_awal', 'Stand awal (opsional)', /stand.?awal|dari|mulai|^stand$/i], ['stand_akhir', 'Stand akhir (opsional)', /stand.?akhir|sampai|hingga/i], ['babak', 'Babak (opsional)', /babak|round/i]];
+  const contoh = () => {
+    const ar = (APP.boot.arena[0] || {}).nama || 'Utama Horsebow';
+    const rows = [['id_petugas', 'nama', 'peran', 'no_hp', 'pin', 'arena', 'stand_awal', 'stand_akhir', 'babak'],
+      ['sc01', 'Contoh Scorer', 'Scorer', '081234567890', '', ar, 1, 2, ''], ['lj01', 'Contoh Line Judge', 'Line Judge', '', '', ar, 1, 5, ''],
+      ['', 'ID dikosongkan dibuat otomatis', 'Judge Entry', '', '', '', '', '', ''], ['dos01', 'Contoh DOS', 'DOS', '', '123456', '', '', '', '']];
+    if (typeof unduhExcel === 'function') unduhExcel('Contoh impor petugas', [{ nama: 'Petugas', rows }]).catch(() => unduhCSV('contoh_impor_petugas.csv', rows));
+    else unduhCSV('contoh_impor_petugas.csv', rows);
+  };
+  const m = modal('Impor petugas', `<div id="iwp"><label class="dz" id="dzp">${ic('upload')}<div style="font-weight:700;margin-top:6px">Pilih file Excel (.xlsx) atau CSV</div><div class="muted small">atau seret file ke sini</div><input type="file" id="fip" accept=".xlsx,.xls,.csv" hidden></label>
+      <p class="muted small" style="margin:12px 0 4px">Kolom yang dikenali: <b>nama</b> dan <b>peran</b> (wajib), ID petugas, no HP, PIN, serta tugas stand (arena, stand awal, stand akhir, babak).</p>
+      <ul class="muted small" style="margin:0 0 10px;padding-left:20px"><li>Peran boleh ditulis Scorer, Line Judge, Judge Entry, DOS, atau Admin.</li><li>ID kosong dibuat otomatis (sc01, lj01, je01, …). ID yang sudah ada akan diperbarui nama, peran, dan HP-nya; PIN-nya tidak berubah.</li><li>Akun baru mendapat PIN 6 angka (dari kolom PIN atau acak) yang tampil sekali di akhir.</li></ul>
+      <button class="btn sm sec" id="cth">${ic('dl')} Unduh contoh file</button></div>`, [], { wide: true, sticky: true });
+  const el = m.el;
+  $('#cth', el).onclick = contoh;
+  const muat = async (file) => { sumber = file.name; const t = await bacaFileTabel(file); header = t.header; rows = t.rows; if (!rows.length) throw new Error('File tidak berisi baris data.'); pemetaan(); };
+  $('#fip', el).onchange = (e) => e.target.files[0] && muat(e.target.files[0]).catch((x) => toast(x.message, 'err'));
+  const dz = $('#dzp', el);
+  dz.ondragover = (e) => { e.preventDefault(); dz.style.borderColor = 'var(--orange)'; };
+  dz.ondrop = (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) muat(f).catch((x) => toast(x.message, 'err')); };
+  function pemetaan() {
+    const auto = {};
+    KOLOM.forEach(([k, , re]) => { auto[k] = header.findIndex((h, idx) => re.test(String(h).trim()) && !Object.values(auto).includes(idx)); });
+    $('#iwp', el).innerHTML = `<p><b>${rows.length}</b> baris dari <b>${esc(sumber)}</b>. Cocokkan kolom:</p><div class="grid g3">${KOLOM.map(([k, l]) => `<div><label class="f">${l}${['nama', 'peran'].includes(k) ? ' *' : ''}</label>
+      <select class="in" data-mp="${k}"><option value="-1">— tidak ada —</option>${header.map((h, i) => `<option value="${i}" ${auto[k] === i ? 'selected' : ''}>${esc(h || 'Kolom ' + (i + 1))}</option>`).join('')}</select></div>`).join('')}</div>
+      <div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn" id="cekp">Pratinjau & periksa</button></div><div id="pvp"></div>`;
+    $('#cekp', el).onclick = (e) => aksi(e.target, pratinjau);
+  }
+  const ambil = () => {
+    const map = {}; $$('[data-mp]', el).forEach((x) => map[x.dataset.mp] = Number(x.value));
+    return rows.map((r, i) => { const o = { _baris: i + 2 }; Object.keys(map).forEach((k) => { if (map[k] >= 0) o[k] = String(r[map[k]] == null ? '' : r[map[k]]).trim(); }); return o; });
+  };
+  async function pratinjau() {
+    const data = ambil();
+    if (data.length > 300) throw new Error('Maksimal 300 petugas per impor. Pecah file menjadi beberapa bagian.');
+    const r = await api('petugas.impor', { rows: data, dryRun: true });
+    const per = {}; r.pratinjau.forEach((x) => { per[x.peran] = (per[x.peran] || 0) + 1; });
+    $('#pvp', el).innerHTML = `<div class="grid g2" style="margin-top:16px"><div class="card" style="box-shadow:none"><h3 style="color:var(--ok)">${r.valid} baris siap</h3>
+        <p class="small" style="margin:4px 0 8px">${r.baru} akun baru · ${r.diperbarui} diperbarui${r.tugas ? ' · ' + r.tugas + ' dengan tugas stand' : ''}</p>
+        <div class="row wrap">${Object.keys(per).map((k) => `<span class="badge b-info">${esc(LABEL_PERAN[k] || k)}: ${per[k]}</span>`).join('')}</div>
+        <div style="max-height:200px;overflow:auto;margin-top:10px">${r.pratinjau.slice(0, 200).map((x) => `<div class="small" style="padding:3px 0;border-top:1px solid var(--line)"><code>${esc(x.id_petugas)}</code>${x.otomatis ? ' <span class="muted">(otomatis)</span>' : ''} · <b>${esc(x.nama)}</b> · ${esc(LABEL_PERAN[x.peran] || x.peran)} <span class="badge ${x.status === 'baru' ? 'b-ok' : 'b-warn'}">${x.status}</span></div>`).join('')}</div></div>
+      <div class="card" style="box-shadow:none"><h3 style="color:${r.masalah.length ? 'var(--danger)' : 'var(--ok)'}">${r.masalah.length} baris bermasalah</h3>
+        <div style="max-height:260px;overflow:auto;margin-top:8px">${r.masalah.map((x) => `<div class="small" style="padding:4px 0;border-top:1px solid var(--line)">Baris ${x.baris}: <b>${esc(x.nama || x.id_petugas || '-')}</b> — ${esc(x.alasan)}</div>`).join('') || '<p class="muted small">Tidak ada.</p>'}</div></div></div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn sec" id="umP" ${r.masalah.length ? '' : 'disabled'}>${ic('dl')} Unduh laporan masalah</button><button class="btn ok" id="goP" ${r.valid ? '' : 'disabled'}>Impor ${r.valid} petugas</button></div>`;
+    $('#umP', el).onclick = () => unduhCSV('masalah_impor_petugas.csv', [['baris', 'id_petugas', 'nama', 'alasan']].concat(r.masalah.map((x) => [x.baris, x.id_petugas, x.nama, x.alasan])));
+    $('#goP', el).onclick = (e) => aksi(e.target, async () => {
+      // Kirim hanya baris yang lolos, dengan ID final dari pratinjau (termasuk ID otomatis)
+      const idBaris = {}; r.pratinjau.forEach((x) => { idBaris[x.baris] = x.id_petugas; });
+      const kirim = data.filter((x) => idBaris[x._baris]).map((x) => Object.assign({}, x, { id_petugas: idBaris[x._baris] }));
+      let disimpan = 0, tugas = 0, pins = [];
+      for (let i = 0; i < kirim.length; i += 25) {
+        const h = await api('petugas.impor', { rows: kirim.slice(i, i + 25), sumber });
+        disimpan += h.disimpan || 0; tugas += h.tugas_ditambah || 0; pins = pins.concat(h.pin || []);
+      }
+      m.close(); toast(disimpan + ' petugas diimpor' + (tugas ? ', ' + tugas + ' tugas stand' : ''), 'ok');
+      if (selesai) await selesai();
+      if (pins.length) tampilPinImpor(pins);
+    });
+  }
+}
+/** PIN akun baru hasil impor: tampil sekali, bisa diunduh untuk dibagikan */
+function tampilPinImpor(pins) {
+  const rows = [['id_petugas', 'nama', 'peran', 'pin']].concat(pins.map((x) => [x.id_petugas, x.nama, LABEL_PERAN[x.peran] || x.peran, x.pin]));
+  const unduh = () => { if (typeof unduhExcel === 'function') unduhExcel('PIN petugas baru - ' + new Date().toISOString().slice(0, 10), [{ nama: 'PIN', rows }]).catch(() => unduhCSV('pin_petugas_baru.csv', rows)); else unduhCSV('pin_petugas_baru.csv', rows); };
+  const m = modal(`PIN ${pins.length} petugas baru`, `<p class="small" style="margin-top:0;color:var(--danger)"><b>PIN hanya tampil sekali.</b> Unduh atau catat sekarang, lalu bagikan ke masing-masing petugas. PIN yang hilang bisa direset lewat ikon kunci.</p>
+    <div class="tbl-wrap" style="max-height:50vh"><table class="tbl"><thead><tr><th>ID</th><th>Nama</th><th>Peran</th><th>PIN</th></tr></thead><tbody>${pins.map((x) => `<tr><td><code>${esc(x.id_petugas)}</code></td><td>${esc(x.nama)}</td><td>${esc(LABEL_PERAN[x.peran] || x.peran)}</td><td class="num" style="font-size:20px;letter-spacing:.12em">${esc(x.pin)}</td></tr>`).join('')}</tbody></table></div>`,
+  [{ label: `${ic('dl')} Unduh daftar PIN`, cls: 'sec', onClick: () => { unduh(); return false; } }, { label: 'Sudah dicatat', cls: 'ok' }], { sticky: true, wide: true });
+  return m;
+}
 function parseCSV(txt, sep) {
   const out = []; let row = [], cur = '', q = false;
   for (let i = 0; i < txt.length; i++) {
@@ -401,6 +489,49 @@ async function pemindaiQR(onScan) {
 route('/admin/stand', async (p, app) => {
   const mb = adminShell(app, 'stand', 'Stand & Petugas');
   let arena = arenaPilih('st_arena'), stands = [], petugas = [];
+  let pq = '', pf = '', ptampil = [];
+  const pilihP = new Set();
+  /** Isi tabel petugas sesuai kotak cari & saringan peran (tanpa menggambar ulang seluruh halaman) */
+  const renderPetugas = () => {
+    const tb = $('#ptb'); if (!tb) return;
+    const q = pq.trim().toLowerCase();
+    const ada = new Set(petugas.map((x) => x.id_petugas)); [...pilihP].forEach((id) => { if (!ada.has(id)) pilihP.delete(id); });
+    ptampil = petugas.filter((x) => (!pf || x.peran === pf) && (!q || [x.id_petugas, x.nama, LABEL_PERAN[x.peran], x.peran, x.no_hp].join(' ').toLowerCase().includes(q)));
+    const adm = isAdmin();
+    tb.innerHTML = ptampil.map((x) => `<tr style="${x.aktif ? '' : 'opacity:.5'}">${adm ? `<td><input type="checkbox" data-pc="${esc(x.id_petugas)}" ${pilihP.has(x.id_petugas) ? 'checked' : ''}></td>` : ''}<td><code>${esc(x.id_petugas)}</code></td><td><b>${esc(x.nama)}</b>${x.aktif ? '' : ' <span class="badge">nonaktif</span>'}</td><td><span class="badge b-info">${esc(LABEL_PERAN[x.peran])}</span></td>
+        <td>${x.tugas.filter((t) => t.arena === arena).map((t) => `<span class="badge" style="margin:2px">Stand ${t.stand_awal}–${t.stand_akhir}${t.babak ? ' · ' + esc(t.babak) : ''} ${adm ? `<a href="javascript:void(0)" data-th="${t.id}" style="color:var(--danger);text-decoration:none">×</a>` : ''}</span>`).join('') || '<span class="muted small">—</span>'}</td>
+        <td style="white-space:nowrap">${adm ? `<button class="btn sm ghost" data-tg="${esc(x.id_petugas)}">+ Tugas</button><button class="btn sm ghost" data-pe="${esc(x.id_petugas)}">${ic('edit')}</button><button class="btn sm ghost" data-pin="${esc(x.id_petugas)}" title="Reset PIN">${ic('key')}</button><button class="btn sm ghost" data-phap="${esc(x.id_petugas)}" title="Hapus petugas" style="color:var(--danger)">${ic('trash')}</button>` : ''}</td></tr>`).join('')
+      || `<tr><td colspan="6" class="empty">${petugas.length ? 'Tidak ada petugas yang cocok.' : 'Belum ada petugas. Klik + Petugas atau Impor.'}</td></tr>`;
+    const c = $('#pcnt'); if (c) c.textContent = (ptampil.length === petugas.length ? petugas.length : ptampil.length + ' dari ' + petugas.length) + ' petugas';
+    perbaruiPilihP();
+  };
+  const perbaruiPilihP = () => {
+    const d = $('#pDel'); if (d) { d.hidden = !pilihP.size; d.innerHTML = `${ic('trash')} Hapus terpilih (${pilihP.size})`; }
+    const a = $('#pAll'); if (a) { const n = ptampil.filter((x) => pilihP.has(x.id_petugas)).length; a.checked = !!ptampil.length && n === ptampil.length; a.indeterminate = n > 0 && n < ptampil.length; }
+  };
+  /** Hapus satu atau banyak petugas: cek dulu jejak datanya, lalu konfirmasi dengan mengetik HAPUS / ID */
+  const hapusPetugas = async (ids, btn) => {
+    let c; try { c = await aksi(btn, () => api('petugas.hapus', { ids, cek: true })); } catch (er) { return; }
+    const satu = ids.length === 1 && c.boleh.length === 1, kunci = satu ? c.boleh[0].id_petugas : 'HAPUS';
+    const jejakSkor = c.boleh.filter((x) => x.skor || x.shoot_off), totTugas = c.boleh.reduce((a, x) => a + x.tugas, 0);
+    const daftar = c.boleh.slice(0, 10).map((x) => `<li><b>${esc(x.nama)}</b> <span class="muted small">(${esc(x.id_petugas)}, ${esc(LABEL_PERAN[x.peran] || x.peran)}${x.skor ? ', ' + x.skor + ' seri skor' : ''}${x.shoot_off ? ', ' + x.shoot_off + ' panah shoot off' : ''})</span></li>`).join('') + (c.boleh.length > 10 ? `<li class="muted">…dan ${c.boleh.length - 10} lainnya</li>` : '');
+    const tolak = c.ditolak.length ? `<p class="small" style="color:var(--danger);margin:0 0 10px">Tidak ikut dihapus: ${c.ditolak.map((x) => esc(x.id_petugas) + ' (' + esc(x.alasan) + ')').join(', ')}.</p>` : '';
+    if (!c.boleh.length) return modal('Tidak bisa dihapus', tolak || '<p>Tidak ada petugas yang bisa dihapus.</p>', [{ label: 'Tutup', cls: 'sec' }]);
+    modal(satu ? 'Hapus petugas' : `Hapus ${c.boleh.length} petugas`, `<p style="margin-top:0">${satu ? 'Akun ini dihapus' : 'Akun-akun ini dihapus'} secara permanen:</p><ul style="margin:0 0 10px;padding-left:20px;max-height:220px;overflow:auto">${daftar}</ul>${tolak}
+      <ul class="small" style="margin:0 0 12px;padding-left:20px;color:var(--text-2)"><li>Langsung tidak bisa login dan keluar dari semua perangkat.</li>${totTugas ? `<li>${totTugas} tugas stand ikut dihapus.</li>` : ''}
+        <li>${jejakSkor.length ? `${jejakSkor.length === 1 && satu ? 'Akun ini pernah menginput ' + [c.boleh[0].skor ? c.boleh[0].skor + ' seri skor' : '', c.boleh[0].shoot_off ? c.boleh[0].shoot_off + ' panah shoot off' : ''].filter(Boolean).join(' dan ') : jejakSkor.length + ' akun pernah menginput skor'}. Data itu <b>tidak</b> ikut terhapus; bersihkan terpisah bila itu data uji coba.` : 'Belum ada skor yang diinput akun ini.'}</li>
+        <li>Tercatat di Audit Log. ID yang sama boleh dibuat lagi nanti.</li></ul>
+      <label class="f">Ketik <b>${esc(kunci)}</b> untuk memastikan</label><input class="in" id="phK" autocomplete="off" placeholder="${esc(kunci)}">
+      <label class="f" style="margin-top:10px">Alasan (opsional)</label><input class="in" id="phA" placeholder="mis. akun uji coba / salah ketik">`,
+    [{ label: 'Batal', cls: 'sec' }, { label: 'Hapus permanen', cls: 'danger', onClick: async (el) => {
+      const ketik = $('#phK', el).value.trim();
+      if (satu ? ketik.toLowerCase() !== kunci : ketik.toUpperCase() !== 'HAPUS') { toast(satu ? 'Ketik ID petugas persis untuk menghapus.' : 'Ketik HAPUS untuk menghapus.', 'err'); return false; }
+      const r = await api('petugas.hapus', { ids: c.boleh.map((x) => x.id_petugas), alasan: $('#phA', el).value.trim() });
+      c.boleh.forEach((x) => pilihP.delete(x.id_petugas));
+      swrDrop('petugas'); await load(true);
+      toast(r.dihapus + ' petugas dihapus' + (r.ditolak.length ? '. ' + r.ditolak.length + ' tidak dihapus.' : ''), r.ditolak.length ? 'err' : 'ok', r.ditolak.length ? 6000 : 3000);
+    } }], { wide: !satu });
+  };
   const render = () => {
     if (!APP.boot.arena.some((a) => a.id_arena === arena)) arena = arenaPilih('st_arena');
     const ar = APP.boot.arena.find((a) => a.id_arena === arena) || {};
@@ -414,16 +545,17 @@ route('/admin/stand', async (p, app) => {
         ${isAdmin() ? `<button class="btn sm sec" id="arAdd">${ic('plus')} Arena</button><button class="btn sm ghost" id="arEd" title="Ubah arena">${ic('edit')}</button><button class="btn sm ghost" id="arDel" title="Hapus arena" style="color:var(--danger)">Hapus</button>` : ''}</div>
       ${isAdmin() ? `<div class="row"><label class="f" style="margin:0">Jumlah stand</label><input class="in" type="number" min="0" max="999" id="jml" value="${sa.filter((s) => s.status !== 'cadangan').length || ar.jumlah_stand || 0}" style="width:90px"><button class="btn sm" id="jmlB">Terapkan</button><button class="btn sm sec" id="rgB">Atur rentang</button></div>` : ''}</div>
     <p class="muted small" style="margin:-6px 0 14px">${esc(ar.keterangan || '')}${pakai.length ? ` · Nomor lomba di arena ini: <b>${pakai.map(esc).join(', ')}</b>` : ' · <span style="color:var(--warn)">Belum ada nomor lomba yang memakai arena ini</span> (atur di Event & Nomor Lomba).'}</p>
-    <div class="grid g2"><div class="card"><div class="card-h"><div><h3>Stand Bantalan</h3><p>Tandai rusak/cadangan & peruntukan nomor lomba (kosong = semua)</p></div>${isAdmin() ? `<button class="btn sm sec" id="pindahB">${ic('swap')} Pindah stand rusak</button>` : ''}</div>
+    <div class="grid g2"><div class="card" style="min-width:0"><div class="card-h"><div><h3>Stand Bantalan</h3><p>Tandai rusak/cadangan & peruntukan nomor lomba (kosong = semua)</p></div>${isAdmin() ? `<button class="btn sm sec" id="pindahB">${ic('swap')} Pindah stand rusak</button>` : ''}</div>
       <div class="tbl-wrap" style="max-height:60vh"><table class="tbl"><thead><tr><th>No</th><th>Status</th><th>Peruntukan (kode, pisah koma)</th></tr></thead><tbody>
       ${sa.map((s) => `<tr><td class="num" style="font-size:18px">${s.no_stand}</td><td><select class="in" data-st="${esc(s.id_stand)}" ${isAdmin() ? '' : 'disabled'} style="width:130px">${['aktif', 'rusak', 'cadangan'].map((x) => `<option ${x === s.status ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
         <td><input class="in" data-per="${esc(s.id_stand)}" value="${esc(s.kode_nomor_peruntukan || '')}" placeholder="semua" ${isAdmin() ? '' : 'disabled'}></td></tr>`).join('')}</tbody></table></div></div>
-    <div class="card"><div class="card-h"><div><h3>Petugas</h3><p>Scorer per stand, line judge 1 per N stand, judge entry per arena</p></div>${isAdmin() ? `<div class="row"><button class="btn sm sec" id="autoLJ">Bagi line judge</button><button class="btn sm" id="pAdd">${ic('plus')} Petugas</button></div>` : ''}</div>
-      <div class="tbl-wrap" style="max-height:60vh"><table class="tbl"><thead><tr><th>ID</th><th>Nama</th><th>Peran</th><th>Tugas (${esc(ar.nama || arena)})</th><th></th></tr></thead><tbody>
-      ${petugas.map((x) => `<tr style="${x.aktif ? '' : 'opacity:.5'}"><td><code>${esc(x.id_petugas)}</code></td><td><b>${esc(x.nama)}</b></td><td><span class="badge b-info">${esc(LABEL_PERAN[x.peran])}</span></td>
-        <td>${x.tugas.filter((t) => t.arena === arena).map((t) => `<span class="badge" style="margin:2px">Stand ${t.stand_awal}–${t.stand_akhir}${t.babak ? ' · ' + esc(t.babak) : ''} ${isAdmin() ? `<a href="javascript:void(0)" data-th="${t.id}" style="color:var(--danger);text-decoration:none">×</a>` : ''}</span>`).join('') || '<span class="muted small">—</span>'}</td>
-        <td style="white-space:nowrap">${isAdmin() ? `<button class="btn sm ghost" data-tg="${esc(x.id_petugas)}">+ Tugas</button><button class="btn sm ghost" data-pe="${esc(x.id_petugas)}">${ic('edit')}</button><button class="btn sm ghost" data-pin="${esc(x.id_petugas)}" title="Reset PIN">${ic('key')}</button><button class="btn sm ghost" data-phap="${esc(x.id_petugas)}" title="Hapus petugas" style="color:var(--danger)">${ic('trash')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+    <div class="card" style="min-width:0"><div class="card-h"><div><h3>Petugas</h3><p>Scorer per stand, line judge 1 per N stand, judge entry per arena</p></div>${isAdmin() ? `<div class="row wrap" style="gap:6px"><button class="btn sm sec" id="autoLJ">Bagi line judge</button><button class="btn sm sec" id="pImp">${ic('upload')} Impor</button><button class="btn sm" id="pAdd">${ic('plus')} Petugas</button></div>` : ''}</div>
+      <div class="row wrap" style="gap:8px;margin-bottom:10px"><input class="in grow" id="pq" placeholder="Cari ID, nama, peran, no. HP…" value="${esc(pq)}" style="min-width:180px">
+        <select class="in" id="pf" style="width:auto"><option value="">Semua peran</option>${Object.keys(LABEL_PERAN).map((k) => `<option value="${k}" ${pf === k ? 'selected' : ''}>${LABEL_PERAN[k]}</option>`).join('')}</select>
+        <span class="muted small" id="pcnt"></span>${isAdmin() ? `<button class="btn sm danger" id="pDel" hidden>${ic('trash')} Hapus terpilih</button>` : ''}</div>
+      <div class="tbl-wrap" style="max-height:60vh"><table class="tbl"><thead><tr>${isAdmin() ? '<th style="width:34px"><input type="checkbox" id="pAll" title="Pilih semua yang tampil"></th>' : ''}<th>ID</th><th>Nama</th><th>Peran</th><th>Tugas (${esc(ar.nama || arena)})</th><th></th></tr></thead><tbody id="ptb"></tbody></table></div>
       <button class="btn sm sec" style="margin-top:12px" id="cetakP">${ic('print')} Ekspor daftar petugas (CSV)</button></div></div>`;
+    renderPetugas();
   };
   const load = async (force) => {
     await Promise.all([
@@ -493,21 +625,9 @@ route('/admin/stand', async (p, app) => {
     if (b.id === 'cetakP') return unduhCSV('petugas.csv', [['id', 'nama', 'peran', 'arena', 'stand_awal', 'stand_akhir', 'babak']].concat(...petugas.map((x) => x.tugas.length ? x.tugas.map((t) => [x.id_petugas, x.nama, LABEL_PERAN[x.peran], t.arena, t.stand_awal, t.stand_akhir, t.babak]) : [[x.id_petugas, x.nama, LABEL_PERAN[x.peran], '', '', '', '']])));
     if (b.dataset.pe) return formPetugas(petugas.find((x) => x.id_petugas === b.dataset.pe));
     if (b.dataset.pin) { if (await konfirmasi('Reset PIN', 'Buat PIN baru untuk ' + b.dataset.pin + '? Sesi lamanya akan berakhir.', 'Reset PIN')) tampilPin(await aksi(b, () => api('petugas.resetPin', { id_petugas: b.dataset.pin }))); return; }
-    if (b.dataset.phap) {
-      // Cek dulu berapa data yang pernah diinput akun ini (tidak menghapus apa pun)
-      let c; try { c = await aksi(b, () => api('petugas.hapus', { id_petugas: b.dataset.phap, cek: true })); } catch (er) { return; }
-      const jejak = [c.skor ? `<b>${c.skor}</b> seri skor` : '', c.shoot_off ? `<b>${c.shoot_off}</b> panah shoot off` : ''].filter(Boolean).join(' dan ');
-      modal('Hapus petugas', `<p style="margin-top:0">Hapus akun <b>${esc(c.nama)}</b> (<code>${esc(c.id_petugas)}</code>, ${esc(LABEL_PERAN[c.peran] || c.peran)}) secara permanen?</p>
-        <ul style="margin:0 0 12px;padding-left:20px"><li>Akun langsung tidak bisa login dan keluar dari semua perangkat.</li>${c.tugas ? `<li>${c.tugas} tugas stand miliknya ikut dihapus.</li>` : ''}
-        <li>${jejak ? `Akun ini pernah menginput ${jejak}. Data itu <b>tidak</b> ikut terhapus; bersihkan terpisah bila itu data uji coba.` : 'Akun ini belum pernah menginput skor.'}</li>
-        <li>Tercatat di Audit Log. ID yang sama boleh dibuat lagi nanti.</li></ul>
-        <label class="f">Ketik <b>${esc(c.id_petugas)}</b> untuk memastikan</label><input class="in" id="phK" autocomplete="off" placeholder="${esc(c.id_petugas)}">`,
-      [{ label: 'Batal', cls: 'sec' }, { label: 'Hapus permanen', cls: 'danger', onClick: async (el) => {
-        if ($('#phK', el).value.trim().toLowerCase() !== c.id_petugas) { toast('Ketik ID petugas persis untuk menghapus.', 'err'); return false; }
-        await api('petugas.hapus', { id_petugas: c.id_petugas }); swrDrop('petugas'); await load(true); toast('Petugas ' + c.id_petugas + ' dihapus', 'ok');
-      } }]);
-      return;
-    }
+    if (b.dataset.phap) return hapusPetugas([b.dataset.phap], b);
+    if (b.id === 'pDel') return hapusPetugas([...pilihP], b);
+    if (b.id === 'pImp') return imporPetugas(async () => { swrDrop('petugas'); await load(true); });
     if (b.dataset.th) { await aksi(null, () => api('tugas.hapus', { id: b.dataset.th })); swrDrop('petugas'); return load(true); }
     if (b.dataset.tg) {
       modal('Tugas ' + b.dataset.tg, `<div class="stack"><div class="row"><div class="grow"><label class="f">Stand awal</label><input class="in" type="number" id="tA" value="1"></div><div class="grow"><label class="f">Stand akhir</label><input class="in" type="number" id="tB" value="1"></div></div>
@@ -516,8 +636,12 @@ route('/admin/stand', async (p, app) => {
       [{ label: 'Batal', cls: 'sec' }, { label: 'Simpan', onClick: async (el) => { await api('tugas.simpan', { id_petugas: b.dataset.tg, arena, stand_awal: $('#tA', el).value, stand_akhir: $('#tB', el).value, babak: $('#tC', el).value }); swrDrop('petugas'); load(true); } }]);
     }
   });
+  mb.addEventListener('input', (e) => { if (e.target.id === 'pq') { pq = e.target.value; renderPetugas(); } });
   mb.addEventListener('change', async (e) => {
     const s = e.target;
+    if (s.id === 'pf') { pf = s.value; return renderPetugas(); }
+    if (s.id === 'pAll') { ptampil.forEach((x) => { if (s.checked) pilihP.add(x.id_petugas); else pilihP.delete(x.id_petugas); }); $$('[data-pc]', mb).forEach((c) => { c.checked = s.checked; }); return perbaruiPilihP(); }
+    if (s.dataset.pc) { if (s.checked) pilihP.add(s.dataset.pc); else pilihP.delete(s.dataset.pc); return perbaruiPilihP(); }
     if (s.dataset.st) { await aksi(null, () => api('stand.simpan', { id_stand: s.dataset.st, status: s.value }), 'Status stand disimpan'); swrDrop('stand'); }
     if (s.dataset.per !== undefined) { await aksi(null, () => api('stand.simpan', { id_stand: s.dataset.per, kode_nomor_peruntukan: s.value.trim() }), 'Peruntukan disimpan'); swrDrop('stand'); }
   });
@@ -862,7 +986,7 @@ const AUDIT_LABEL = {
   STAND_UBAH: 'Ubah stand', STAND_RENTANG: 'Ubah rentang stand', STAND_JUMLAH: 'Ubah jumlah stand', ARENA_TAMBAH: 'Tambah arena', ARENA_UBAH: 'Ubah arena', ARENA_HAPUS: 'Hapus arena',
   PESERTA_TAMBAH: 'Tambah peserta', PESERTA_UBAH: 'Ubah peserta', PESERTA_STATUS: 'Ubah status peserta', PESERTA_IMPOR: 'Impor peserta', PESERTA_HAPUS: 'Hapus peserta', PESERTA_GANTI: 'Ganti peserta',
   HADIR_BATAL: 'Batalkan kehadiran', NOMOR_TAMBAH: 'Tambah nomor lomba', NOMOR_UBAH: 'Ubah nomor lomba', FORMAT_UBAH: 'Ubah format babak', EVENT_UBAH: 'Ubah event', PENGATURAN_UBAH: 'Ubah pengaturan',
-  PETUGAS_TAMBAH: 'Tambah petugas', PETUGAS_UBAH: 'Ubah petugas', PETUGAS_HAPUS: 'Hapus petugas', PIN_RESET: 'Reset PIN', TUGAS_SIMPAN: 'Atur tugas petugas', TUGAS_HAPUS: 'Hapus tugas petugas', TUGAS_AUTO_LINE: 'Bagi line judge otomatis',
+  PETUGAS_TAMBAH: 'Tambah petugas', PETUGAS_UBAH: 'Ubah petugas', PETUGAS_HAPUS: 'Hapus petugas', PETUGAS_IMPOR: 'Impor petugas', PIN_RESET: 'Reset PIN', TUGAS_SIMPAN: 'Atur tugas petugas', TUGAS_HAPUS: 'Hapus tugas petugas', TUGAS_AUTO_LINE: 'Bagi line judge otomatis',
   JUARA_TETAP: 'Tetapkan juara', BA_BUAT: 'Buat berita acara', BA_TTD: 'Tanda tangan berita acara', BA_PDF: 'Cetak berita acara', KEJADIAN: 'Laporan kejadian',
   OCR_KIRIM: 'Kirim foto lembar', OCR_KONFIRMASI: 'Konfirmasi foto lembar', OCR_BATAL: 'Batalkan foto lembar', RAHASIA_UBAH: 'Ubah kunci API', CACHE_RESET: 'Segarkan cache server',
   NOTIF_SETEL: 'Atur notifikasi', NOTIF_UJI: 'Uji notifikasi', NOTIF_ULANG: 'Kirim ulang notifikasi', NOTIF_BATAL: 'Batalkan notifikasi', NOTIF_PEMICU: 'Atur pemicu notifikasi',
