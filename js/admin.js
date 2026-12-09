@@ -489,14 +489,14 @@ async function pemindaiQR(onScan) {
 route('/admin/stand', async (p, app) => {
   const mb = adminShell(app, 'stand', 'Stand & Petugas');
   let arena = arenaPilih('st_arena'), stands = [], petugas = [];
-  let pq = '', pf = '', ptampil = [];
+  let pq = '', pf = '', ps = '', ptampil = [];
   const pilihP = new Set();
   /** Isi tabel petugas sesuai kotak cari & saringan peran (tanpa menggambar ulang seluruh halaman) */
   const renderPetugas = () => {
     const tb = $('#ptb'); if (!tb) return;
     const q = pq.trim().toLowerCase();
     const ada = new Set(petugas.map((x) => x.id_petugas)); [...pilihP].forEach((id) => { if (!ada.has(id)) pilihP.delete(id); });
-    ptampil = petugas.filter((x) => (!pf || x.peran === pf) && (!q || [x.id_petugas, x.nama, LABEL_PERAN[x.peran], x.peran, x.no_hp].join(' ').toLowerCase().includes(q)));
+    ptampil = petugas.filter((x) => (!pf || x.peran === pf) && (!ps || (ps === 'aktif') === !!x.aktif) && (!q || [x.id_petugas, x.nama, LABEL_PERAN[x.peran], x.peran, x.no_hp].join(' ').toLowerCase().includes(q)));
     const adm = isAdmin();
     tb.innerHTML = ptampil.map((x) => `<tr style="${x.aktif ? '' : 'opacity:.5'}">${adm ? `<td><input type="checkbox" data-pc="${esc(x.id_petugas)}" ${pilihP.has(x.id_petugas) ? 'checked' : ''}></td>` : ''}<td><b>${esc(x.nama)}</b>${x.aktif ? '' : ' <span class="badge">nonaktif</span>'}<div><code class="pid">${esc(x.id_petugas)}</code></div></td><td><span class="badge b-info">${esc(LABEL_PERAN[x.peran])}</span></td>
         <td>${x.tugas.filter((t) => t.arena === arena).map((t) => `<span class="badge" style="margin:2px">Stand ${t.stand_awal}–${t.stand_akhir}${t.babak ? ' · ' + esc(t.babak) : ''} ${adm ? `<a href="javascript:void(0)" data-th="${t.id}" style="color:var(--danger);text-decoration:none">×</a>` : ''}</span>`).join('') || '<span class="muted small">—</span>'}</td>
@@ -506,8 +506,30 @@ route('/admin/stand', async (p, app) => {
     perbaruiPilihP();
   };
   const perbaruiPilihP = () => {
-    const d = $('#pDel'); if (d) { d.hidden = !pilihP.size; d.innerHTML = `${ic('trash')} Hapus terpilih (${pilihP.size})`; }
+    const bar = $('#pSel');
+    if (bar) {
+      const pil = petugas.filter((x) => pilihP.has(x.id_petugas)), nA = pil.filter((x) => x.aktif).length, nN = pil.length - nA;
+      bar.hidden = !pilihP.size; $('#pSelN').textContent = pilihP.size + ' dipilih';
+      const off = $('#pOff'), on = $('#pOn');
+      off.hidden = !nA; off.innerHTML = `${ic('lock')} Nonaktifkan (${nA})`;
+      on.hidden = !nN; on.innerHTML = `${ic('unlock')} Aktifkan (${nN})`;
+      $('#pDel').innerHTML = `${ic('trash')} Hapus terpilih (${pilihP.size})`;
+    }
     const a = $('#pAll'); if (a) { const n = ptampil.filter((x) => pilihP.has(x.id_petugas)).length; a.checked = !!ptampil.length && n === ptampil.length; a.indeterminate = n > 0 && n < ptampil.length; }
+  };
+  /** Aktifkan / nonaktifkan banyak petugas sekaligus (akun nonaktif tidak bisa login; data & tugasnya tetap) */
+  const aturAktif = async (aktif, btn) => {
+    const pil = petugas.filter((x) => pilihP.has(x.id_petugas) && !!x.aktif !== aktif);
+    if (!pil.length) return;
+    const daftar = pil.slice(0, 8).map((x) => esc(x.nama)).join(', ') + (pil.length > 8 ? ` dan ${pil.length - 8} lainnya` : '');
+    const ok = await konfirmasi(aktif ? `Aktifkan ${pil.length} petugas` : `Nonaktifkan ${pil.length} petugas`,
+      `${daftar}.<br><br>${aktif ? 'Mereka bisa login lagi dengan PIN lama.' : 'Mereka tidak bisa login, dan yang sedang login langsung keluar. Skor, tugas stand, dan PIN tetap tersimpan, jadi bisa diaktifkan lagi kapan saja.'}`,
+      aktif ? 'Aktifkan' : 'Nonaktifkan', aktif ? '' : 'danger');
+    if (!ok) return;
+    let r; try { r = await aksi(btn, () => api('petugas.aktif', { ids: pil.map((x) => x.id_petugas), aktif })); } catch (er) { return; }
+    pilihP.clear(); swrDrop('petugas'); await load(true);
+    const tolak = r.ditolak.length ? ' ' + r.ditolak.map((x) => x.id_petugas + ' tidak diubah (' + x.alasan + ')').join(', ') + '.' : '';
+    toast(r.diubah + ' petugas ' + (aktif ? 'diaktifkan' : 'dinonaktifkan') + '.' + tolak, r.ditolak.length ? 'err' : 'ok', r.ditolak.length ? 6000 : 3000);
   };
   /** Hapus satu atau banyak petugas: cek dulu jejak datanya, lalu konfirmasi dengan mengetik HAPUS / ID */
   const hapusPetugas = async (ids, btn) => {
@@ -553,7 +575,9 @@ route('/admin/stand', async (p, app) => {
       ${isAdmin() ? `<div class="ptool"><button class="btn sm" id="pAdd">${ic('plus')} Petugas</button><button class="btn sm sec" id="pImp">${ic('upload')} Impor</button><button class="btn sm sec" id="autoLJ">Bagi line judge</button></div>` : ''}
       <div class="row wrap" style="gap:8px;margin-bottom:10px"><input class="in grow" id="pq" placeholder="Cari ID, nama, peran, no. HP…" value="${esc(pq)}" style="min-width:180px">
         <select class="in" id="pf" style="width:auto"><option value="">Semua peran</option>${Object.keys(LABEL_PERAN).map((k) => `<option value="${k}" ${pf === k ? 'selected' : ''}>${LABEL_PERAN[k]}</option>`).join('')}</select>
-        <span class="muted small" id="pcnt"></span>${isAdmin() ? `<button class="btn sm danger" id="pDel" hidden>${ic('trash')} Hapus terpilih</button>` : ''}</div>
+        <select class="in" id="ps" style="width:auto"><option value="">Semua status</option><option value="aktif" ${ps === 'aktif' ? 'selected' : ''}>Aktif</option><option value="nonaktif" ${ps === 'nonaktif' ? 'selected' : ''}>Nonaktif</option></select>
+        <span class="muted small" id="pcnt"></span></div>
+      ${isAdmin() ? `<div class="psel" id="pSel" hidden><b id="pSelN"></b><button class="btn sm sec" id="pOff"></button><button class="btn sm sec" id="pOn"></button><button class="btn sm danger" id="pDel"></button><button class="btn sm ghost" id="pClr">Batal pilih</button></div>` : ''}
       <div class="tbl-wrap" style="max-height:60vh"><table class="tbl tbl-p"><thead><tr>${isAdmin() ? '<th style="width:34px"><input type="checkbox" id="pAll" title="Pilih semua yang tampil"></th>' : ''}<th>Nama / ID</th><th>Peran</th><th style="white-space:normal">Tugas <span style="font-weight:500">· ${esc(ar.nama || arena)}</span></th>${isAdmin() ? '<th class="aksi"></th>' : ''}</tr></thead><tbody id="ptb"></tbody></table></div>
       <button class="btn sm sec" style="margin-top:12px" id="cetakP">${ic('print')} Ekspor daftar petugas (CSV)</button></div></div>`;
     renderPetugas();
@@ -628,6 +652,9 @@ route('/admin/stand', async (p, app) => {
     if (b.dataset.pin) { if (await konfirmasi('Reset PIN', 'Buat PIN baru untuk ' + b.dataset.pin + '? Sesi lamanya akan berakhir.', 'Reset PIN')) tampilPin(await aksi(b, () => api('petugas.resetPin', { id_petugas: b.dataset.pin }))); return; }
     if (b.dataset.phap) return hapusPetugas([b.dataset.phap], b);
     if (b.id === 'pDel') return hapusPetugas([...pilihP], b);
+    if (b.id === 'pOff') return aturAktif(false, b);
+    if (b.id === 'pOn') return aturAktif(true, b);
+    if (b.id === 'pClr') { pilihP.clear(); return renderPetugas(); }
     if (b.id === 'pImp') return imporPetugas(async () => { swrDrop('petugas'); await load(true); });
     if (b.dataset.th) { await aksi(null, () => api('tugas.hapus', { id: b.dataset.th })); swrDrop('petugas'); return load(true); }
     if (b.dataset.tg) {
@@ -641,6 +668,7 @@ route('/admin/stand', async (p, app) => {
   mb.addEventListener('change', async (e) => {
     const s = e.target;
     if (s.id === 'pf') { pf = s.value; return renderPetugas(); }
+    if (s.id === 'ps') { ps = s.value; return renderPetugas(); }
     if (s.id === 'pAll') { ptampil.forEach((x) => { if (s.checked) pilihP.add(x.id_petugas); else pilihP.delete(x.id_petugas); }); $$('[data-pc]', mb).forEach((c) => { c.checked = s.checked; }); return perbaruiPilihP(); }
     if (s.dataset.pc) { if (s.checked) pilihP.add(s.dataset.pc); else pilihP.delete(s.dataset.pc); return perbaruiPilihP(); }
     if (s.dataset.st) { await aksi(null, () => api('stand.simpan', { id_stand: s.dataset.st, status: s.value }), 'Status stand disimpan'); swrDrop('stand'); }
@@ -987,7 +1015,7 @@ const AUDIT_LABEL = {
   STAND_UBAH: 'Ubah stand', STAND_RENTANG: 'Ubah rentang stand', STAND_JUMLAH: 'Ubah jumlah stand', ARENA_TAMBAH: 'Tambah arena', ARENA_UBAH: 'Ubah arena', ARENA_HAPUS: 'Hapus arena',
   PESERTA_TAMBAH: 'Tambah peserta', PESERTA_UBAH: 'Ubah peserta', PESERTA_STATUS: 'Ubah status peserta', PESERTA_IMPOR: 'Impor peserta', PESERTA_HAPUS: 'Hapus peserta', PESERTA_GANTI: 'Ganti peserta',
   HADIR_BATAL: 'Batalkan kehadiran', NOMOR_TAMBAH: 'Tambah nomor lomba', NOMOR_UBAH: 'Ubah nomor lomba', FORMAT_UBAH: 'Ubah format babak', EVENT_UBAH: 'Ubah event', PENGATURAN_UBAH: 'Ubah pengaturan',
-  PETUGAS_TAMBAH: 'Tambah petugas', PETUGAS_UBAH: 'Ubah petugas', PETUGAS_HAPUS: 'Hapus petugas', PETUGAS_IMPOR: 'Impor petugas', PIN_RESET: 'Reset PIN', TUGAS_SIMPAN: 'Atur tugas petugas', TUGAS_HAPUS: 'Hapus tugas petugas', TUGAS_AUTO_LINE: 'Bagi line judge otomatis',
+  PETUGAS_TAMBAH: 'Tambah petugas', PETUGAS_UBAH: 'Ubah petugas', PETUGAS_HAPUS: 'Hapus petugas', PETUGAS_AKTIF: 'Aktifkan petugas', PETUGAS_NONAKTIF: 'Nonaktifkan petugas', PETUGAS_IMPOR: 'Impor petugas', PIN_RESET: 'Reset PIN', TUGAS_SIMPAN: 'Atur tugas petugas', TUGAS_HAPUS: 'Hapus tugas petugas', TUGAS_AUTO_LINE: 'Bagi line judge otomatis',
   JUARA_TETAP: 'Tetapkan juara', BA_BUAT: 'Buat berita acara', BA_TTD: 'Tanda tangan berita acara', BA_PDF: 'Cetak berita acara', KEJADIAN: 'Laporan kejadian',
   OCR_KIRIM: 'Kirim foto lembar', OCR_KONFIRMASI: 'Konfirmasi foto lembar', OCR_BATAL: 'Batalkan foto lembar', RAHASIA_UBAH: 'Ubah kunci API', CACHE_RESET: 'Segarkan cache server',
   NOTIF_SETEL: 'Atur notifikasi', NOTIF_UJI: 'Uji notifikasi', NOTIF_ULANG: 'Kirim ulang notifikasi', NOTIF_BATAL: 'Batalkan notifikasi', NOTIF_PEMICU: 'Atur pemicu notifikasi',
