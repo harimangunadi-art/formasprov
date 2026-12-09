@@ -13,6 +13,7 @@ function pubShell(app, aktif, isi) {
     <a class="brand" href="#/"><span class="logo">${ic('target')}</span><span class="t">FORMASPROV</span></a>
     <nav class="nav">
       <a href="#/" class="${aktif === 'home' ? 'on' : ''}">Live Score</a>
+      <a href="#/bantalan" class="${aktif === 'bantalan' ? 'on' : ''}">Bantalan</a>
       <a href="#/bagan" class="${aktif === 'bagan' ? 'on' : ''}">Bagan</a>
       <a href="#/podium" class="${aktif === 'podium' ? 'on' : ''}">Juara</a>
       <a href="#/checkin" class="${aktif === 'checkin' ? 'on' : ''}">Check-in</a>
@@ -24,6 +25,7 @@ function pubShell(app, aktif, isi) {
   ${isi}
   <nav class="bottomnav">
     <a href="#/" class="${aktif === 'home' ? 'on' : ''}">${ic('board')}Live</a>
+    <a href="#/bantalan" class="${aktif === 'bantalan' ? 'on' : ''}">${ic('target')}Bantalan</a>
     <a href="#/bagan" class="${aktif === 'bagan' ? 'on' : ''}">${ic('tree')}Bagan</a>
     <a href="#/podium" class="${aktif === 'podium' ? 'on' : ''}">${ic('medal')}Juara</a>
     <a href="#/checkin" class="${aktif === 'checkin' ? 'on' : ''}">${ic('qr')}Check-in</a>
@@ -70,7 +72,7 @@ route('/', async (p, app) => {
         <div class="row muted small">${ic('ruler')} ${esc(n.jarak || '')} · ${esc(n.target_face || '')}</div>
         <div class="row wrap" style="margin-top:10px">${st}${x.tie ? `<span class="badge b-tie">${x.tie} tie</span>` : ''}</div>
         ${x.top.length ? `<div style="margin-top:10px">${x.top.map((t) => `<div class="row small"><b class="num" style="width:18px">${t.peringkat}</b><span class="grow truncate">${esc(t.nama)} <span class="muted">· ${esc(t.kontingen)}</span></span><b class="num" style="font-size:18px">${t.total}</b></div>`).join('')}</div>` : ''}
-        <div class="acts"><a href="#/live/${encodeURIComponent(x.kode)}">${ic('board')} Live Score</a>${FORMATS(x.kode).some((f) => f.penilaian === 'h2h') ? `<a href="#/bagan/${encodeURIComponent(x.kode)}">${ic('tree')} Bagan</a>` : ''}</div></div>`;
+        <div class="acts"><a href="#/live/${encodeURIComponent(x.kode)}">${ic('board')} Live Score</a><a href="#/bantalan?kode=${encodeURIComponent(x.kode)}">${ic('target')} Bantalan</a>${FORMATS(x.kode).some((f) => f.penilaian === 'h2h') ? `<a href="#/bagan/${encodeURIComponent(x.kode)}">${ic('tree')} Bagan</a>` : ''}</div></div>`;
     }).join('') || '<div class="empty">Belum ada nomor lomba di arena ini.</div>';
   };
   $('#seg').onclick = (e) => {
@@ -105,6 +107,7 @@ async function renderLive(kode, babak, app) {
   let prevRank = LS.get('rk_' + kode + babak, {});
   const render = (d) => {
     $('#tabs').innerHTML = d.babak_list.map((b) => `<a class="btn sm ${b.babak === d.babak ? 'navy' : 'sec'} ${b.status === 'belum' || b.status === 'draft' ? 'disabled' : ''}" href="#/live/${encodeURIComponent(kode)}/${b.babak}">${esc(b.nama)}</a>`).join('')
+      + `<a class="btn sm ghost" href="#/bantalan?kode=${encodeURIComponent(kode)}&babak=${encodeURIComponent(d.babak)}">${ic('target')} Bantalan</a>`
       + (d.babak_list.some((b) => ['E16', 'E8', 'E4', 'FIN'].includes(b.babak)) ? `<a class="btn sm ghost" href="#/bagan/${encodeURIComponent(kode)}">${ic('tree')} Bagan</a>` : '');
     if (d.status !== 'berjalan' && d.status !== 'dikunci') { $('#lv').innerHTML = `<div class="card empty">${ic('timer')}<p>${esc(d.nama_babak)} belum dimulai.</p></div>`; return; }
     if (d.jenis === 'h2h') { $('#lv').innerHTML = `<div class="card"><div class="card-h"><h3>${esc(d.nama_babak)}</h3>${badgeStatus(d.status)}</div><div class="grid g3">${d.matches.map(matchHtml).join('')}</div></div>`; return; }
@@ -151,6 +154,62 @@ function matchHtml(m) {
 // ============================================================
 // BAGAN ADUAN
 // ============================================================
+// ============================================================
+// BANTALAN publik — cari nomor bantalan per nomor lomba & babak
+// (juga tujuan link WA "Bantalan terbit": #/bantalan?kode=..&babak=..)
+// ============================================================
+route('/bantalan', async (p, app) => {
+  const kode = qparam('kode') || '';
+  const semua = ((APP.boot && APP.boot.nomor) || []).filter((n) => String(n.aktif).toLowerCase() !== 'false');
+  if (!kode || !semua.some((n) => n.kode === kode)) {
+    const arenas = (APP.boot && APP.boot.arena) || [];
+    const grup = arenas.map((a) => ({ nama: a.nama, list: semua.filter((n) => n.arena === a.id_arena) })).filter((g) => g.list.length);
+    const lain = semua.filter((n) => !arenas.some((a) => a.id_arena === n.arena));
+    if (lain.length) grup.push({ nama: 'Lainnya', list: lain });
+    pubShell(app, 'bantalan', `<main class="pub-main"><h2 style="margin-bottom:4px">Nomor Bantalan</h2><p class="muted" style="margin:0 0 4px">Pilih nomor lomba untuk melihat posisi bantalan tiap babak.</p>
+      ${grup.map((g) => `<h3 class="bgrup">${esc(g.nama)}</h3><div class="grid g3">${g.list.map((n) => `<a class="ncard" style="text-decoration:none" href="#/bantalan?kode=${encodeURIComponent(n.kode)}"><span class="kode num">${esc(n.kode)}</span><div style="font-weight:600;margin-top:6px">${esc(n.nama)}</div></a>`).join('')}</div>`).join('') || '<div class="empty">Belum ada nomor lomba.</div>'}</main>`);
+    return;
+  }
+  const babakQ = qparam('babak') || '';
+  const n = NOMOR(kode);
+  let q = LS.get('cari_bantalan', ''), data = null;
+  pubShell(app, 'bantalan', `<main class="pub-main">
+    <a href="#/bantalan" class="muted small row" style="text-decoration:none">${ic('chevl')} Semua nomor</a>
+    <div class="row between wrap" style="margin:6px 0 12px;gap:10px"><div class="row"><span class="num" style="font-size:36px;color:var(--navy)">${esc(kode)}</span><div><b>${esc(n.nama)}</b><div class="muted small">${esc(n.jarak || '')}${n.target_face ? ' · ' + esc(n.target_face) : ''}</div></div></div>
+      <a class="btn sm sec" href="#/live/${encodeURIComponent(kode)}">${ic('board')} Live Score</a></div>
+    <div class="row wrap" id="btabs" style="gap:6px;margin-bottom:12px"></div>
+    <div class="bcari">${ic('search')}<input class="in" id="bq" type="search" placeholder="Cari nama atau kontingen…" value="${esc(q)}" autocomplete="off"></div>
+    <div class="muted small" id="bn" style="margin:8px 0 12px"></div>
+    <div id="bl"><div class="skel" style="height:300px"></div></div></main>`);
+  const cocok = (x) => !q || (x.nama + ' ' + x.kontingen).toLowerCase().includes(q.toLowerCase());
+  const daftar = () => {
+    const d = data; if (!d) return;
+    if (!d.babak_list.length) { $('#bn').textContent = ''; $('#bl').innerHTML = `<div class="card empty">${ic('timer')}<p>Format babak untuk nomor ini belum diatur panitia.</p></div>`; return; }
+    if (!d.stands.length) {
+      $('#bn').textContent = '';
+      $('#bl').innerHTML = `<div class="card empty">${ic('timer')}<p>Bantalan ${esc(d.nama_babak)} belum dipublikasikan panitia.</p><p class="muted small">Halaman ini diperbarui otomatis begitu bantalan diumumkan.</p></div>`;
+      return;
+    }
+    const tampil = d.stands.filter((s) => s.slot.some(cocok));
+    const nCocok = d.stands.reduce((a, s) => a + s.slot.filter(cocok).length, 0);
+    $('#bn').textContent = q ? (nCocok ? `${nCocok} pemanah cocok di ${tampil.length} bantalan` : '') : `${nCocok} pemanah di ${d.stands.length} bantalan`;
+    if (!tampil.length) { $('#bl').innerHTML = `<div class="card empty">${ic('search')}<p>"${esc(q)}" tidak ditemukan di ${esc(d.nama_babak)}.</p><p class="muted small">Periksa ejaan, atau pilih babak lain di atas.</p></div>`; return; }
+    const gel = [...new Set(tampil.map((s) => s.gelombang))];
+    const kartu = (s) => `<div class="bstand"><div class="bno"><small>Bantalan</small><b class="num">${s.no_stand}</b></div><div class="bslots">${s.slot.map((x) =>
+      `<div class="bslot ${q && cocok(x) ? 'hit' : ''}"><span class="pos pos-${esc(x.posisi)}">${esc(x.posisi)}</span><div style="min-width:0"><b>${esc(x.nama)}</b>${x.status && x.status !== 'aktif' ? ` <span class="badge b-err">${esc(x.status)}</span>` : ''}<div class="muted small truncate">${esc(x.kontingen || '')}</div></div></div>`).join('')}</div></div>`;
+    $('#bl').innerHTML = gel.map((g) => `${gel.length > 1 || g ? `<h3 class="bgrup">Gelombang ${esc(g || '–')}</h3>` : ''}<div class="bgrid">${tampil.filter((s) => s.gelombang === g).map(kartu).join('')}</div>`).join('');
+  };
+  const render = (d) => {
+    data = d;
+    $('#btabs').innerHTML = d.babak_list.map((b) => `<a class="btn sm ${b.babak === d.babak ? 'navy' : 'sec'} ${b.terbit ? '' : 'disabled'}" href="#/bantalan?kode=${encodeURIComponent(kode)}&babak=${encodeURIComponent(b.babak)}">${esc(b.nama)}</a>`).join('');
+    daftar();
+  };
+  $('#bq').addEventListener('input', (e) => { q = e.target.value.trim(); LS.set('cari_bantalan', q); daftar(); });
+  const load = (force) => swr('ban_' + kode + '_' + babakQ, () => apiGet('penempatan.publik', babakQ ? { kode, babak: babakQ } : { kode }), render, { ttl: 30000, force });
+  await load();
+  poll(() => load(true), 60000);
+});
+
 route('/bagan', (p, app) => {
   const list = APP.boot.nomor.filter((n) => FORMATS(n.kode).some((f) => f.penilaian === 'h2h'));
   pubShell(app, 'bagan', `<main class="pub-main"><h2 style="margin-bottom:14px">Bagan Aduan</h2><div class="grid g3">${list.map((n) =>
