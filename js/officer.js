@@ -13,7 +13,7 @@ route('/scorer', async (p, app) => {
   const params = isPetugasPenuh ? { arena: qparam('arena') || arenaPilih('sc_arena'), stand_awal: qparam('dari') || LS.get('sc_dari', 1), stand_akhir: qparam('sampai') || LS.get('sc_sampai', 10) } : {};
   const S = {
     kartu: [], ki: LS.get('sc_ki', 0), seri: null, cur: { s: 0, a: 0 },
-    draft: LS.get('sc_draft', {}), antre: [], timer: null, sisa: 0, editMode: false, so: []
+    draft: LS.get('sc_draft', {}), antre: [], timer: null, sisa: 0, editMode: false, so: [], tugas: []
   };
   const keyTugas = 'tugas_' + u.id + '_' + JSON.stringify(params);
 
@@ -292,6 +292,7 @@ route('/scorer', async (p, app) => {
     const m = modal('Menu', `<div class="stack">
       ${isPetugasPenuh ? `<div><label class="f">Arena</label><select class="in" id="mA">${APP.boot.arena.map((a) => `<option value="${a.id_arena}" ${a.id_arena === params.arena ? 'selected' : ''}>${esc(a.nama)}</option>`).join('')}</select></div>
       <div class="row"><div class="grow"><label class="f">Stand dari</label><input class="in" type="number" id="mD" value="${params.stand_awal}"></div><div class="grow"><label class="f">sampai</label><input class="in" type="number" id="mS" value="${params.stand_akhir}"></div></div>` : ''}
+      ${S.tugas.length ? `<button class="btn sec block" id="mT">${ic('userck')} Tugas saya</button>` : ''}
       <button class="btn sec block" id="mR">${ic('refresh')} Muat ulang tugas</button>
       <button class="btn sec block" id="mK">${ic('flag')} Laporkan kejadian</button>
       ${isPetugasPenuh ? `<a class="btn sec block" href="${berandaPeran(u.peran)}">${ic('dash')} Kembali ke panel</a>` : ''}
@@ -302,6 +303,7 @@ route('/scorer', async (p, app) => {
       if (location.hash === tuju) navigasi(); else location.hash = tuju;   // satu kali muat, bukan dua
     } }] : []);
     $('#mR', m.el).onclick = () => { m.close(); muat(true); muatSO(); };
+    const mt = $('#mT', m.el); if (mt) mt.onclick = () => { m.close(); lihatTugas(); };
     $('#mL', m.el).onclick = async () => { if (SYNC.jumlah && !(await konfirmasi('Masih ada antrean', SYNC.jumlah + ' skor belum terkirim. Tetap keluar? Antrean tetap tersimpan di perangkat ini.', 'Keluar'))) return; m.close(); logout(); };
     $('#mK', m.el).onclick = async () => { m.close(); const isi = await tanya('Laporkan kejadian', 'Uraian kejadian', { area: true, ok: 'Kirim' }); if (isi) await aksi(null, () => api('kejadian.lapor', { isi, kode: K() && K().kode_nomor, babak: K() && K().babak, no_stand: K() && K().no_stand }), 'Laporan terkirim'); };
   };
@@ -373,17 +375,29 @@ route('/scorer', async (p, app) => {
     return api('so.tugas', params).then((d) => { S.so = (d && d.so) || []; renderSO(); }).catch(() => { });
   }
 
+  // ---------- Tugas saya (arena + rentang stand + babak) ----------
+  const tugasHtml = (list) => list.map((t) => `<div class="tg-row"><div class="tg-st"><small>Stand</small><b class="num">${t.stand_awal === t.stand_akhir ? t.stand_awal : t.stand_awal + '–' + t.stand_akhir}</b></div>
+    <div style="min-width:0"><b>${esc(t.nama_arena)}</b><div class="muted small">${t.babak ? 'Babak ' + esc(t.nama_babak || t.babak) : 'Semua babak'}</div>${t.nomor && t.nomor.length ? `<div class="muted small">Nomor lomba: ${t.nomor.map(esc).join(', ')}</div>` : ''}</div></div>`).join('');
+  const lihatTugas = () => modal('Tugas saya', `<div class="tg-list">${tugasHtml(S.tugas)}</div><p class="muted small" style="margin:10px 0 0">Anda hanya bisa input skor di stand dalam rentang ini. Hubungi Admin bila tugasnya berubah.</p>`, [{ label: 'Tutup', cls: 'sec' }]);
+  function kosong(d) {
+    S.tugas = d.tugas || [];
+    const t0 = S.tugas[0];
+    $('#hInfo').textContent = t0 ? `Stand ${t0.stand_awal === t0.stand_akhir ? t0.stand_awal : t0.stand_awal + '–' + t0.stand_akhir} · ${t0.nama_arena}${S.tugas.length > 1 ? ' +' + (S.tugas.length - 1) : ''}` : 'Tidak ada stand aktif';
+    $('#stabs').innerHTML = ''; $('#stabs').style.display = 'none';
+    $('#body').innerHTML = S.tugas.length
+      ? `<div class="tg-card"><div class="tg-h">${ic('userck')}<div><h3>Tugas saya</h3><p class="muted small">${esc(u.nama)} · ${esc(LABEL_PERAN[u.peran] || '')}</p></div></div>
+        <div class="tg-list">${tugasHtml(S.tugas)}</div>
+        <p class="tg-info">${ic('timer')}<span>Belum ada babak berjalan di stand Anda. Halaman input skor terbuka otomatis begitu babak dimulai dan bantalannya diumumkan panitia.</span></p>
+        <button class="btn sec block" id="rl">${ic('refresh')} Muat ulang</button></div>`
+      : `<div class="empty">${ic('timer')}<p>${esc(d.pesan || 'Belum ada babak berjalan di stand tugas Anda.')}</p><button class="btn sec" id="rl">${ic('refresh')} Muat ulang</button></div>`;
+    $('#kp').innerHTML = ''; const r = $('#rl'); if (r) r.onclick = () => muat(true);
+  }
   // ---------- Muat tugas (cache lokal → tampil instan, juga saat offline) ----------
   async function muat(force) {
     S.antre = await QDB.all();
     await swr(keyTugas, () => api('skor.tugas', params), (d) => {
-      S.kartu = d.kartu || [];
-      if (!S.kartu.length) {
-        $('#hInfo').textContent = 'Tidak ada stand aktif';
-        $('#body').innerHTML = `<div class="empty">${ic('timer')}<p>${esc(d.pesan || 'Belum ada babak berjalan di stand tugas Anda.')}</p><button class="btn sec" id="rl">${ic('refresh')} Muat ulang</button></div>`;
-        $('#kp').innerHTML = ''; const r = $('#rl'); if (r) r.onclick = () => muat(true);
-        return;
-      }
+      S.kartu = d.kartu || []; S.tugas = d.tugas || [];
+      if (!S.kartu.length) { kosong(d); return; }
       // Bersihkan TERKIRIM lokal yang sudah dikonfirmasi server
       renderAll();
     }, { ttl: force ? 0 : 20000, force });
@@ -394,7 +408,7 @@ route('/scorer', async (p, app) => {
   muatSO();
   APP.timers.push(setInterval(muatSO, 60000));
   // Segarkan tugas berkala (ganti babak / perubahan penempatan) tanpa mengganggu input
-  APP.timers.push(setInterval(() => { if (navigator.onLine && !SYNC.jumlah) api('skor.tugas', params).then((d) => { const lama = JSON.stringify(S.kartu.map((k) => [k.key, k.versi, k.slot.map((s) => s.id_peserta)])); MEM[keyTugas] = { t: Date.now(), d }; LS.set('c_' + keyTugas, MEM[keyTugas]); const baru = JSON.stringify((d.kartu || []).map((k) => [k.key, k.versi, k.slot.map((s) => s.id_peserta)])); S.kartu = d.kartu || []; if (lama !== baru) { toast('Penempatan diperbarui'); renderAll(); } else renderBody(); }).catch(() => { }); }, 60000));
+  APP.timers.push(setInterval(() => { if (navigator.onLine && !SYNC.jumlah) api('skor.tugas', params).then((d) => { const lama = JSON.stringify(S.kartu.map((k) => [k.key, k.versi, k.slot.map((s) => s.id_peserta)])); MEM[keyTugas] = { t: Date.now(), d }; LS.set('c_' + keyTugas, MEM[keyTugas]); const baru = JSON.stringify((d.kartu || []).map((k) => [k.key, k.versi, k.slot.map((s) => s.id_peserta)])); S.kartu = d.kartu || []; S.tugas = d.tugas || []; if (!S.kartu.length) kosong(d); else if (lama !== baru) { toast('Penempatan diperbarui'); renderAll(); } else renderBody(); }).catch(() => { }); }, 60000));
   SYNC.run();
   return lepas;
 }, { peran: ['scorer', 'judge', 'admin'] });
